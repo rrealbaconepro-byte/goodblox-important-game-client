@@ -1,17 +1,17 @@
-
 {
-  "name": "automatic-file-server",
+  "name": "goodblox-render-server",
   "version": "1.0.0",
-  "description": "Recursive Node.js website server",
+  "private": true,
+  "description": "Goodblox web client and multiplayer relay",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
+    "start": "node server.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
   }
 }
