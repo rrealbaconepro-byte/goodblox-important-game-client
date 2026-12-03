@@ -1,865 +1,651 @@
-/* ============================================================
- * main.js  boot & glue: the 2007 "play solo" flow
- * (extra/Scripts/PlaySolo.lua + engine LoadCharacter):
- *   pick a bundled place → parse XML → build world/player →
- *   StarterPack/HopperBin hotbar → 60Hz Stepped loop + render.
- * Everything engine-specific lives in the other modules; where a
- * constant is not in the decomp it is flagged in AGENTS.md.
- * ============================================================ */
-(function(){
-"use strict";
-
-const ui=new window.RBLXui();
-window.RBLXui_instance_open=ui;           // menu onclicks target this instance
-
-/* lightweight frame instrumentation (F3-style debug + FPS benchmarks) */
-const perf=window.__perf={
-  frames:0, stepMs:0, renderMs:0, lastStepMs:0, lastRenderMs:0,
-  dynMs:0, charMs:0, toolsMs:0, sjobsMs:0, luaMs:0, uiMs:0,
-  cameraMs:0, frameUpdateMs:0, drawMs:0,
-  reset(){ this.frames=0; this.stepMs=0; this.renderMs=0; this.lastStepMs=0; this.lastRenderMs=0;
-    this.dynMs=0; this.charMs=0; this.toolsMs=0; this.sjobsMs=0; this.luaMs=0; this.uiMs=0;
-    this.cameraMs=0; this.frameUpdateMs=0; this.drawMs=0; },
-  snapshot(){
-    const info=renderer&&renderer.info&&renderer.info.render;
-    const n=this.frames||1;
-    return { frames:this.frames,
-      avgStepMs:this.frames?+(this.stepMs/this.frames).toFixed(3):0,
-      avgRenderMs:this.frames?+(this.renderMs/this.frames).toFixed(3):0,
-      avgDynMs:+(this.dynMs/n).toFixed(3), avgCharMs:+(this.charMs/n).toFixed(3),
-      avgToolsMs:+(this.toolsMs/n).toFixed(3), avgSjobsMs:+(this.sjobsMs/n).toFixed(3),
-      avgLuaMs:+(this.luaMs/n).toFixed(3), avgUiMs:+(this.uiMs/n).toFixed(3),
-      avgCameraMs:+(this.cameraMs/n).toFixed(3), avgFrameUpdateMs:+(this.frameUpdateMs/n).toFixed(3),
-      avgDrawMs:+(this.drawMs/n).toFixed(3),
-      lastStepMs:+this.lastStepMs.toFixed(3), lastRenderMs:+this.lastRenderMs.toFixed(3),
-      calls:info?info.calls:0, tris:info?info.triangles:0 };
-  },
-  get world(){ return world; }, get scene(){ return scene; }, get renderer(){ return renderer; }
-};
-
-let renderer, scene, camera, world=null, character=null, controller=null, tools=null, sjobs=null, netgame=null;
-let tagCanvas=null, tagCtx=null;  /* screen-space overhead tags (FUN_005a59f0) */
-let localMuteUntil=0, localStopTimer=0;
-const MAX_PLACE_BYTES = 32 * 1024 * 1024;
-const MAX_PLACE_INSTANCES = 50000;
-let clock=new THREE.Clock();
-let loginEl=null;                 /* cached start-page overlay (loop idles on it) */
-let canRender=true;               /* false while unfocused/hidden (skip the GPU) */
-let mouse={ leftDown:false, rightDown:false, leftPressed:false, x:0, y:0 };
-let cam={ yaw:0, pitch:0.42, distance:14 };
-let input={ moveDir:new THREE.Vector3(), jump:false };
-let firstPerson=false;
-
-/* -------------------------------- boot -------------------------------- */
-function webglSupported(){
-  try {
-    const c=document.createElement('canvas');
-    return !!(window.WebGLRenderingContext &&
-              (c.getContext('webgl')||c.getContext('experimental-webgl')));
-  } catch(_){ return false; }
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Content-Security-Policy: everything this client needs is local or
+     embedded, plus the one configured multiplayer relay.  This keeps a
+     place file's TextureId/SoundId URLs (and any injected markup) from
+     phoning home.
+     - style-src keeps 'unsafe-inline' for the page's CSS; script-src does
+       not. The only inline script left is the JSON-LD block, allowed by
+       its SHA-256 hash. All chrome handlers are bound from js/main.js.
+     - data: carries the embedded fonts, sky textures, sounds and the
+       base64 assets some places ship; blob: is the T-shirt preview.
+     - file: keeps double-click (file://) usage working, where 'self' does
+       not match a usable origin.
+     - The local relay origins are for development.  When you set
+       RBLX_RELAY_URL in js/netconfig.js, add its exact HTTPS and WSS
+       origins here and remove the local ones if you do not need them. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-Sk6rLaTnoXueesF4gx7sRm1tk4zM8HkUlKfT/4rlMgk='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Play Roblox 0.3.368 (March 2007) in your browser</title>
+<meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, no install, no account.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roblox 0.3.368 browser port">
+<meta property="og:title" content="Play Roblox 0.3.368 (March 2007) in your browser">
+<meta property="og:description" content="A WebGL port of the 2007 Roblox client: Crossroads, Haunted Mansion, Happy Home in Robloxia and more, running in the browser with no install.">
+<meta property="og:url" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
+<meta property="og:image" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/images/banner2.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Play Roblox 0.3.368 (March 2007) in your browser">
+<meta name="twitter:description" content="A WebGL port of the 2007 Roblox client, playable in the browser with no install.">
+<meta name="twitter:image" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/images/banner2.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Roblox 0.3.368 (March 2007) browser port",
+  "url": "https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/",
+  "description": "Browser port of the March 2007 Roblox client (0.3.368.0), rebuilt in HTML, JavaScript and WebGL from the decompilation and shipped content.",
+  "applicationCategory": "Game",
+  "genre": "Sandbox",
+  "operatingSystem": "Any modern browser with WebGL",
+  "isBasedOn": "Roblox 0.3.368.0 (March 2007)",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
-function showWebGLWarning(err){
-  const warn=document.getElementById('webglWarn');
-  if (warn){
-    warn.style.display='block';
-    const d=document.getElementById('webglWarnDetail');
-    if (d) d.textContent=err? (err.message||String(err)) : 'No WebGL context could be created.';
-  }
-  try {
-    ui.notify('WebGL is disabled or unavailable. Enable hardware acceleration/WebGL, then reload.');
-  } catch(_){}
-}
-function buildPlaceList(){
-  const list=document.getElementById('placeList');
-  if (!list) return;
-  list.innerHTML='';
-  for (const name of (window.PLACE_REGISTRY||[])){
-    const el=document.createElement('div');
-    el.className='pl';
-    el.textContent=name;
-    el.onclick=()=>{
-      if (window.RBLXmultiplayer && window.RBLXmultiplayer.chooseMode)
-        window.RBLXmultiplayer.chooseMode(name, ()=>joinPlace(name));
-      else
-        joinPlace(name);
-    };
-    list.appendChild(el);
-  }
-  if (!(window.PLACE_REGISTRY||[]).length){
-    list.innerHTML='<div class="pl" style="cursor:default">No embedded places found</div>';
-  }
-}
-function boot(){
-  const canvas=document.createElement('canvas');
-  canvas.className='viewport';
-  document.getElementById('view').appendChild(canvas);
-  buildPlaceList();
-  let gpuErr=null;
-  if (webglSupported()){
-    try {
-      /* The 2007 client renders through G3D's fixed-function OpenGL
-       * RenderDevice.  RBLXg3d is the literal state-layer port; it owns
-       * the GL context and consumes the same three.js scene graph.
-       * preserveDrawingBuffer lets callers extract pixels. */
-      const opts={ canvas, antialias:true, preserveDrawingBuffer:true,
-                   powerPreference:'high-performance' };
-      renderer=window.RBLXg3d
-        ? new window.RBLXg3d.Renderer(opts)
-        : new THREE.WebGLRenderer(opts);
-    } catch(e){ gpuErr=e; renderer=null; }
-  } else {
-    gpuErr=new Error('WebGL is not available: the browser did not create a WebGL context.');
-  }
-  window.__webglAvailable=!!renderer;
-  if (!renderer){
-    showWebGLWarning(gpuErr);
-    const retry=document.getElementById('webglRetry');
-    if (retry) retry.onclick=()=>location.reload();
-    return;
-  }
-  /* Explicit canvas-data extraction API.  Renders the current frame first
-   * when a world is live so the capture is not a stale/blank buffer. */
-  window.RBLXcanvas=canvas;
-  window.RBLXcaptureCanvas=(type, quality)=>{
-    try {
-      if (world&&scene&&camera) renderer.render(scene,camera);
-      return canvas.toDataURL(type||'image/png', quality);
-    } catch(e){ return null; }
-  };
-  window.RBLXcaptureCanvasBlob=(cb, type, quality)=>{
-    try {
-      if (world&&scene&&camera) renderer.render(scene,camera);
-      canvas.toBlob(b=>{ if (cb) cb(b); }, type||'image/png', quality);
-    } catch(e){ if (cb) cb(null); }
-  };
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
-  scene=new THREE.Scene();
-  camera=new THREE.PerspectiveCamera(70, 1, 0.4, 6000);
-  window.__camera=camera;          // world.rayFromCamera fallback
-  tagCanvas=document.getElementById('tagLayer');
-  tagCtx=tagCanvas&&tagCanvas.getContext?tagCanvas.getContext('2d'):null;
-  window.addEventListener('resize', resize);
-  resize();
-  /* Render only while this window is focused and visible.  A blurred window
-   * still fires requestAnimationFrame at 60 Hz; skipping renderer.render
-   * there cuts GPU submission/work to zero (the simulation keeps running).
-   * A minimized/hidden tab already pauses RAF, this also covers it and
-   * releases the renderer's per-frame lists. */
-  refreshRenderGate();
-  window.addEventListener('focus', refreshRenderGate);
-  window.addEventListener('blur', refreshRenderGate);
-  window.addEventListener('pageshow', refreshRenderGate);
-  window.addEventListener('pagehide', refreshRenderGate);
-  document.addEventListener('visibilitychange', refreshRenderGate);
+</script>
+<style>
+/* 2007-era Office2007Blue-ish chrome.
+ * Typography = the real site/client look: Comic Sans MS Regular for body
+ * text (descriptions/blurbs at 10pt–12pt) and comicbd.ttf bold on nav
+ * buttons, title headers, and in-game hints/banners/modals (the files are
+ * embedded by build-coreAssets.js and registered in js/fonts.js). */
+html,body{ height:100%; margin:0; overflow:hidden; background:#7b9db7;
+           font-family:'Comic Sans MS','Comic Sans','Segoe UI',sans-serif; }
+body{ color:#111; }
+/* site body copy: Comic Sans MS Regular (comic.ttf)  descriptions,
+ * blurbs and list rows; chat lines stay regular too */
+.subtitle,.tip,.cfgRow label,.avatarLabel,.cfgHint,#openFile,
+.pl,.chatLine,.tool span,#chatLog{ font-weight:normal; }
+/* site nav/title headers keep the bold face; the in-game HUD is the
+ * single regular comics.fnt (the 2007 client shipped no bold HUD face) */
+#loadingBar b,.partTabs span,.tshirtBtn{ font-weight:bold; }
+#view{ position:fixed; inset:0; }
+canvas.viewport{ display:block; width:100%; height:100%; }
+/* screen-space overhead player tags (FUN_005a59f0): regular Comic Sans,
+ * black outline, tiny green/red health bar; above the 3D view, below HUD */
+#tagLayer{ display:none; position:fixed; inset:0; width:100%; height:100%;
+           pointer-events:none; z-index:20; }
+/* loading bar */
+#loadingBar{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:120; background:rgba(40,60,80,.55); }
+#loadingBar .box{ background:#f0f0f0; border:1px solid #9aa9b8; padding:16px 26px; box-shadow:0 4px 22px rgba(0,0,0,.5); }
+#loadingBar b{ color:#24405c; }
+.pb{ width:260px; height:16px; background:#d6dee7; border:1px solid #a4b2c0; margin-top:10px; overflow:hidden; }
+.pb>div{ height:100%; width:40%; background:linear-gradient(#84b3f2,#5d90d8); border-right:1px solid #4c74a8; animation:pblide 1.1s ease-in-out infinite alternate; }
+@keyframes pblide{ from{ transform:translateX(-60%);} to{ transform:translateX(160%);} }
+/* main login layout  the start page is the scrollable "site": it opens
+ * at the very top and scrolls when the window is shorter than the page.
+ * Plain block flow on purpose: a fixed-height flex COLUMN container
+ * shrink-compresses its child before overflowing (flex-shrink:1 trap)
+ * and never shows a scrollbar. */
+#login{ position:fixed; inset:0; overflow-y:auto; overflow-x:hidden; z-index:100;
+        background:url('content/sky/null_plainsky512_up.jpg') center/cover, #18354f; }
+#login .inner{ margin:32px auto 56px; max-width:560px; width:92%; background:linear-gradient(#fdfdfd,#e8eef5); border:1px solid #8fa3b6; padding:20px 26px;
+               box-shadow:0 6px 24px rgba(0,0,0,.6); }
+.titlelogo{ font-weight:700; letter-spacing:1px; color:#e4443c; font-size:30px; }   /* title header = bold (comicbd) */
+.subtitle{ color:#425d75; font-size:12px; margin-top:2px; }
+.placeList{ margin-top:14px; max-height:36vh; overflow:auto; border:1px solid #b3c1cf; background:#fff; }
+/* no-WebGL warning: the client cannot render without a GL context */
+#webglWarn{ display:none; margin-top:12px; padding:9px 11px; border:1px solid #c46a5a;
+            background:#fdecea; color:#7a2018; font-size:12px; line-height:1.55; }
+#webglWarn b{ display:block; font-size:13px; margin-bottom:2px; }
+#webglWarn code{ font-size:11px; background:#f6d7d2; padding:0 3px; }
+#webglRetry{ margin-top:7px; font-size:11.5px; padding:3px 9px; border:1px solid #a4b2c0;
+             background:linear-gradient(#fdfdfd,#dde6f0); cursor:pointer; font-family:inherit; }
+#webglRetry:hover{ background:#dcebfb; }
+.pl{ padding:8px 12px; border-bottom:1px solid #e3e9ef; cursor:pointer; font-size:14px; }
+.pl:hover{ background:#dcebfb; }
+#openFile{ display:block; margin-top:10px; font-size:12px; color:#345; }
+.tip{ font-size:11px; color:#567; margin-top:12px; line-height:1.55; }
+/* bouncing logo  the span is what flies/squishes, anchored at its baseline
+ * (transform-origin bottom) so the "ground" is the invisible flat under it */
+.titlelogo span{ display:inline-block; transform-origin:50% 100%; will-change:transform; }
+/* start-page avatar config: username box + body-color GUI (kept simple) */
+.avatarCfg{ margin-top:12px; border-top:1px dashed #c3cfdb; padding-top:10px; }
+.cfgRow{ display:flex; align-items:center; gap:8px; }
+.cfgRow label{ font-size:12px; color:#425d75; white-space:nowrap; }
+#userName{ flex:1; min-width:0; border:1px solid #a4b2c0; padding:4px 7px; font-size:13px;
+           font-family:inherit; background:#fff; outline:none; cursor:text; }
+#userName:focus{ border-color:#5c9be0; }
+.partTabsRow{ display:flex; align-items:center; gap:8px; margin-top:10px; }
+.partTabs{ display:flex; gap:4px; flex:1; }
+.partTabs span{ font-size:11.5px; padding:3px 9px; border:1px solid #a4b2c0; color:#345; cursor:pointer;
+                background:linear-gradient(#fdfdfd,#dde6f0); }
+.partTabs span:hover{ background:#dcebfb; }
+.partTabs span.on{ background:linear-gradient(#8fc3f2,#5c9be0); color:#fff; border-color:#274a68; cursor:pointer; }
+.partTabs span i{ display:inline-block; width:13px; height:13px; margin-left:6px; vertical-align:-2px;
+                  border:1px solid rgba(0,0,0,.45); background:#ccc; }
+.partTabs span.on i{ border-color:rgba(0,0,0,.6); }
+.swatches{ display:grid; grid-template-columns:repeat(12,1fr); gap:3px; margin-top:6px; }
+.swatches i{ display:block; aspect-ratio:1; border:1px solid rgba(0,0,0,.38); cursor:pointer; }
+.swatches i:hover{ outline:2px solid #24405c; outline-offset:-1px; }
+.swatches i.on{ outline:2px solid #e4443c; outline-offset:-1px; }
+.cfgHint{ font-size:10.5px; color:#789; margin-top:6px; }
+/* start-page site chrome: the 2007 site's scenery masthead banner
+   (900x72 → scaled to the card, full bleed) and the "FREE - Download
+   and Play!" CTA (399x53, shown at natural size, 508px content fits) */
+.siteBanner{ display:block; margin:-20px -26px 14px; width:calc(100% + 52px); height:auto;
+             -webkit-user-drag:none; }
+.dlCta{ display:block; margin:16px auto 0; max-width:100%; height:auto; border:0; padding:0;
+        background:none; cursor:pointer; -webkit-user-drag:none; }
+/* Avatar accessory shelves (face + T-shirt)  same chrome as the color rows */
+.avatarRow{ display:flex; align-items:center; gap:8px; margin-top:10px; }
+.avatarLabel{ font-size:12px; color:#425d75; white-space:nowrap; }
+.tshirtBtn{ font-size:11.5px; padding:3px 9px; border:1px solid #a4b2c0; color:#345; cursor:pointer;
+            background:linear-gradient(#fdfdfd,#dde6f0); font-family:inherit; }
+.tshirtBtn:hover{ background:#dcebfb; }
+.avatarShelf{ display:flex; gap:6px; overflow-x:auto; padding:4px 2px 8px; margin-top:2px;
+              scrollbar-color:#a4b2c0 #e6edf4; }
+.avatarShelfItem{ flex:0 0 62px; width:62px; height:62px; padding:3px; box-sizing:border-box;
+             border:1px solid #a4b2c0; background:linear-gradient(#fdfdfd,#dde6f0);
+             cursor:pointer; display:flex; align-items:center; justify-content:center; }
+.avatarShelfItem img{ width:100%; height:100%; object-fit:contain; image-rendering:auto; }
+.avatarShelfItem:hover{ background:#dcebfb; }
+.avatarShelfItem[aria-pressed="true"]{ border:2px solid #316ac5; padding:2px; background:#cfe2fa; }
+.avatarShelfNone{ font-family:inherit; font-size:10px; color:#425d75; }
+/* 2007 client chrome.  The toolbar labels are the client's own button
+ * strings ("Toolbox", "Edit Mode", "Help...", "Fullscreen", "Exit" are
+ * contiguous in Roblox.exe at 0x3bc2e0..0x3bc2c4).  The five 100px
+ * toolbar cells, the 178px Player List panel, the 96x96 backpack slots
+ * and the 2x2 camera buttons reproduce the shipped client's HUD. */
+#menubar{ display:none; position:fixed; top:0; left:0; z-index:42; height:24px; color:#333;
+          font:11px Tahoma,'MS Sans Serif','Segoe UI',sans-serif;
+          background:#d4d0c8; border:0; border-bottom:1px solid #9a9a9a;
+          align-items:center; gap:0; cursor:default; }
+#menubar span{ display:flex; align-items:center; justify-content:flex-start; width:100px; height:100%;
+               box-sizing:border-box; padding:0 10px; border-radius:0; white-space:nowrap; }
+#menubar span:hover{ background:#c8c8c8; }
+#playerList{ display:none; position:fixed; top:10px; right:10px; width:178px; z-index:43;
+             background:rgba(120,120,120,0.6); padding:4px 6px 6px; }
+#playerList b{ display:block; font-size:14px; font-weight:400; color:#ffffff; text-shadow:0 1px 1px rgba(0,0,0,0.45); margin-bottom:2px; }
+#playerList .plrow{ font-size:14px; font-weight:400; color:#ffffff; text-shadow:0 1px 1px rgba(0,0,0,0.45); }
+/* HealthHud (FUN_0060d5f0): a 10x100 vertical bar anchored 60px in from
+ * the right edge, 200px down, below the Player List.  Blue "Health"
+ * caption centred under it with a 7px gap (FUN_005007d0). */
+#healthHud{ display:none; position:fixed; top:200px; right:60px; width:10px; z-index:44;
+            flex-direction:column; align-items:center; pointer-events:none; }
+#healthBar{ width:10px; height:100px; background:#ff0000; position:relative; }
+#healthFill{ position:absolute; left:0; right:0; bottom:0; height:100%; background:rgb(129,197,22); }
+#healthLabel{ position:absolute; top:100%; left:50%; transform:translateX(-50%); width:max-content;
+              color:#0000ff; font-size:18px; font-weight:400; line-height:20px; margin-top:7px;
+              white-space:nowrap; }
+/* 2007 chat: the history is the top-left fold under the toolbar, one
+ * 12px Comic Sans line on 14px pitch, each line shrink-wrapped by the
+ * client grey (FUN_00551ab0 = 0.6,0.6,0.6 alpha 0.6).  The native edit
+ * prompt is hidden until the fold is clicked or "/" is pressed; the
+ * bubble button joins it then. */
+#chatPanel{ display:none; position:fixed; left:0; top:26px; z-index:50; width:auto; max-width:100vw; }
+#chatLog{ max-height:84px; overflow:hidden; font-size:12px; line-height:14px; padding:0; text-shadow:none; }
+#chatLog .chatLine{ display:flex; width:max-content; max-width:100vw; background:rgba(153,153,153,0.6);
+                    padding:0 2px; line-height:14px; white-space:nowrap; }
+#chatLog .chatLine b{ flex:0 0 auto; min-width:16px; margin-right:4px; font-weight:normal; }
+#chatLog .chatLine span{ flex:0 0 auto; color:#ffffff; }
+#chatInput{ display:block; position:fixed; left:0; right:0; bottom:0; width:100%; height:28px; box-sizing:border-box;
+            background:#b8b8b8; border:0; border-top:1px solid #777; color:#333; padding:4px 104px 4px 8px;
+            font-size:13px; outline:none; font-family:inherit; z-index:52; }
+#chatInput:focus{ background:#c8c8c8; }
+#chatInput:disabled{ color:#666; background:#b0b0b0; }
+#safeOnlyBtn{ position:fixed; right:6px; bottom:4px; z-index:53; height:20px; min-width:92px;
+              padding:0 7px; border:1px solid #8b8b8b; background:#d4d0c8; color:#111;
+              font-family:inherit; font-size:11px; line-height:18px; cursor:pointer; }
+#safeOnlyBtn[aria-pressed="true"]{ background:#316ac5; border-color:#24405c; color:#fff; }
+#safeOnlyBtn:hover{ filter:brightness(1.05); }
+/* Super Safe Chat: ChatButton (32x23 Chat.png) + ChatMenuPanel above the
+ * inventory strip.  Four art states are the engine's FUN_005e8740
+ * suffixes.  The hotbar is 96px tall starting 28px up (top at 124px);
+ * the bubble sits 16px above it and the menu opens over the bubble. */
+#safeChatBtn{ position:fixed; left:8px; bottom:140px; z-index:53;
+              width:32px; height:23px; padding:0; margin:0; border:0; background:transparent;
+              cursor:pointer; }
+#safeChatBtn img{ width:32px; height:23px; display:block; -webkit-user-drag:none; }
+#safeChatBtn:disabled{ cursor:default; }
+#safeChatPanel{ position:fixed; left:6px; bottom:168px; min-width:196px; max-width:260px; max-height:60vh;
+                overflow-y:auto; z-index:51; background:rgba(200,200,200,0.94); border:1px solid #8b8b8b;
+                box-shadow:0 2px 6px rgba(0,0,0,0.35); padding:2px; }
+#safeChatPanel .scTitle{ font-weight:400; font-size:11px; color:#333; padding:3px 7px; border-bottom:1px solid #a6a6a6;
+                         margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#safeChatPanel .scRow{ display:block; width:100%; text-align:left; background:none; border:0; font:inherit;
+                       font-size:12.5px; color:#111; padding:3px 8px; cursor:pointer; white-space:nowrap; }
+#safeChatPanel .scRow:hover, #safeChatPanel .scRow:focus{ background:#316ac5; color:#fff; outline:none; }
+#safeChatPanel .scBack{ color:#345; font-size:11.5px; }
+#notif{ position:fixed; right:14px; bottom:140px; z-index:80; color:#fff; font-size:13px; font-weight:400; text-shadow:0 1px 3px #000; text-align:right; }
+.noti{ padding:3px 0; transition:opacity .5s; }
+/* classic BackpackItem strip: 96x96 cells flush at the bottom-left,
+ * translucent grey backdrop, 80px icon, number in a grey box at the
+ * bottom-left (not the modern blue gradient/top-left counter) */
+#hotbar{ display:none; position:fixed; left:0; bottom:28px; z-index:45; gap:0; }
+.tool{ width:96px; height:96px; align-items:center; justify-content:center; position:relative; cursor:pointer;
+       background:rgba(190,190,190,0.5); border:0; display:flex; }
+.tool:hover{ background:rgba(220,220,220,0.62); }
+.tool.active{ background:rgba(240,240,240,0.75); }
+.tool img{ width:80px; height:80px; object-fit:contain; -webkit-user-drag:none; }
+.tool b.toolName{ display:flex; align-items:center; justify-content:center; width:82px; height:78px;
+                  text-align:center; font-family:'Comic Sans MS','Comic Sans',sans-serif;
+                  font-size:12px; font-weight:400; line-height:1.15;
+                  color:#000; text-shadow:0 1px 1px rgba(255,255,255,0.5);
+                  overflow:hidden; word-break:break-word; }
+.tool span{ position:absolute; left:3px; bottom:3px; width:19px; height:19px; line-height:19px;
+            text-align:center; font-size:12px; color:#222; background:#d4d0c8;
+            border:1px solid #7f7f7f; text-shadow:none; }
+/* Report button: the shipped ReportAbuse art, sitting above the camera
+ * pad in the client's bottom-right stack */
+#reportBtn{ display:none; position:fixed; right:8px; bottom:94px; z-index:46;
+            width:48px; height:48px; padding:0; border:0; background:transparent; cursor:pointer; }
+#reportBtn img{ width:48px; height:48px; display:block; -webkit-user-drag:none; }
+/* camera pad: the four shipped CameraTiltUp/ZoomIn/TiltDown/ZoomOut
+ * circle icons (shipped 24x24), 2x2 at the bottom-right */
+#cameraControls{ display:none; position:fixed; right:8px; bottom:36px; z-index:46;
+                 grid-template-columns:24px 24px; gap:5px; }
+#cameraControls img{ width:24px; height:24px; cursor:pointer; -webkit-user-drag:none; }
+#cameraControls img:hover{ filter:brightness(1.12); }
+/* Message (FUN_005ddca0): full-viewport 50% grey sheet with centred white
+ * text and a black outline.  It does not draw over the native chat bar. */
+#messageBox{ display:none; position:fixed; inset:0 0 28px 0; z-index:70;
+             align-items:center; justify-content:center;
+             background:rgba(128,128,128,0.5); font-size:14px; font-weight:400; color:#fff;
+             text-shadow:2px 0 0 #000,-2px 0 0 #000,0 2px 0 #000,0 -2px 0 #000;
+             transition:opacity .35s; text-align:center; pointer-events:none; }
+/* Hint (FUN_005ddff0): the 2007 client draws a full-width black bar along
+ * the bottom of the 3D viewport with centred white text. */
+#hintBox{ display:none; position:fixed; left:0; right:0; bottom:28px; height:20px; z-index:69;
+          background:#000; color:#fff; font-size:14px; font-weight:400; line-height:20px;
+          text-align:center; text-shadow:none; overflow:hidden; white-space:nowrap;
+          pointer-events:none; }
+/* join-time performance warning for places with a high Workspace part
+   count (ui.warnIfHighPartCount); click dismisses it */
+#perfWarn{ display:none; position:fixed; left:50%; top:22vh; transform:translateX(-50%); z-index:71;
+           max-width:86vw; padding:7px 16px; background:rgba(60,25,10,0.8); border:1px solid #c46a5a;
+           color:#ffd76a; font-size:15px; font-weight:400; text-align:center; text-shadow:0 2px 4px #111;
+           transition:opacity .5s; cursor:pointer; }
+/* the classic in-game cursor (client shipped ArrowCursor.png); the
+   39 40 hotspot is the arrow tip inside the 80×80 transparent canvas */
+body{ cursor:url('content/textures/ArrowCursor.png') 39 40, auto; }
+input{ cursor:text; }
+/* multiplayer: mode chooser, peer-hosted room list, room lobby.
+ * The relay only carries opaque room/player ids; no addresses are shown. */
+.netModal{ position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+           z-index:130; background:rgba(20,35,50,0.55); }
+.netBox{ width:min(430px,92vw); max-height:82vh; overflow:auto; box-sizing:border-box;
+         background:linear-gradient(#fdfdfd,#e8eef5); border:1px solid #8fa3b6;
+         box-shadow:0 6px 24px rgba(0,0,0,0.55); padding:14px 16px; color:#111; }
+.netBox.netWide{ width:min(560px,94vw); }
+.netBox h3{ margin:0 0 8px; font-size:15px; color:#24405c; font-weight:bold; }
+.netHint{ font-size:11px; color:#567; line-height:1.45; }
+.netStatus{ font-size:11.5px; color:#425d75; min-height:16px; margin:6px 0; }
+.netButtons{ display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; }
+.netBtn{ font-size:11.5px; padding:4px 12px; border:1px solid #a4b2c0; color:#345;
+         cursor:pointer; background:linear-gradient(#fdfdfd,#dde6f0); font-family:inherit; }
+.netBtn:hover{ background:#dcebfb; }
+.netBtn:disabled{ opacity:0.5; cursor:default; }
+.netBtn.netPrimary{ font-weight:bold; background:linear-gradient(#8fc3f2,#5c9be0);
+                    border-color:#274a68; color:#fff; }
+.netBtn.netQuiet{ background:transparent; }
+.sbHead{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.sbHead h3{ margin:0; }
+.sbActions{ display:flex; gap:6px; }
+.sbList{ border:1px solid #b3c1cf; background:#fff; max-height:260px; overflow:auto; margin-top:4px; }
+.sbRow{ display:flex; align-items:center; justify-content:space-between; gap:10px;
+        padding:7px 9px; border-bottom:1px solid #e3e9ef; font-size:12px; }
+.sbRow:last-child{ border-bottom:0; }
+.sbInfo{ min-width:0; flex:1; }
+.sbInfo b{ display:block; font-size:12.5px; color:#24405c; overflow:hidden;
+           text-overflow:ellipsis; white-space:nowrap; }
+.sbInfo span{ font-size:11px; color:#567; }
+.sbEmpty{ padding:14px 10px; font-size:12px; color:#567; text-align:center; }
+.lobbyPlayers{ border:1px solid #b3c1cf; background:#fff; margin:6px 0; max-height:200px; overflow:auto; }
+.lobbyPlayer{ padding:6px 9px; border-bottom:1px solid #e3e9ef; font-size:12px; color:#24405c; }
+.lobbyPlayer:last-child{ border-bottom:0; }
+.lobbyPlayer b{ font-size:12.5px; }
+.lobbyPlayer span{ color:#789; font-size:11px; margin-left:6px; }
 
-  const open=document.getElementById('openFile');
-  open.onchange=e=>loadLocalPlace(open.files[0]);
-  const login=document.getElementById('login');
-  loginEl=login;
-  login.addEventListener('dragover', e=>e.preventDefault());
-  login.addEventListener('drop', e=>{
-    e.preventDefault();
-    loadLocalPlace(e.dataTransfer.files[0]);
+/* Optional Roblox-style touch controls. Desktop keyboard/mouse controls remain unchanged. */
+#mobileControls{display:none;position:fixed;inset:0;z-index:90;pointer-events:none;user-select:none;-webkit-user-select:none}
+#mobileJoystick{position:absolute;left:max(22px,env(safe-area-inset-left));bottom:max(24px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;box-sizing:border-box;background:rgba(35,45,58,.28);border:2px solid rgba(255,255,255,.55);box-shadow:0 2px 8px rgba(0,0,0,.25);touch-action:none;pointer-events:auto}
+#mobileJoystick:before{content:"";position:absolute;inset:13px;border:1px solid rgba(255,255,255,.2);border-radius:50%}
+#mobileStick{position:absolute;left:36px;top:36px;width:56px;height:56px;border-radius:50%;box-sizing:border-box;background:rgba(235,240,246,.82);border:2px solid rgba(65,75,90,.75);box-shadow:0 2px 5px rgba(0,0,0,.3);pointer-events:none;transform:translate(0,0)}
+#mobileJump{position:absolute;right:max(28px,env(safe-area-inset-right));bottom:max(38px,env(safe-area-inset-bottom));width:82px;height:82px;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:rgba(65,135,220,.72);color:#fff;font:bold 13px Tahoma,sans-serif;text-shadow:0 1px 2px #234;box-shadow:0 3px 8px rgba(0,0,0,.3);touch-action:none;pointer-events:auto}
+#mobileJump:active{background:rgba(40,105,195,.9);transform:scale(.96)}
+@media (pointer:coarse){
+  #mobileControls{display:block}
+}
+@media (max-width:520px){
+  #mobileJoystick{width:118px;height:118px}
+  #mobileStick{left:31px;top:31px;width:52px;height:52px}
+  #mobileJump{width:74px;height:74px}
+}
+
+</style>
+</head>
+<body>
+<div id="view"></div>
+
+<div id="mobileControls" aria-label="Mobile game controls">
+  <div id="mobileJoystick" role="application" aria-label="Movement joystick">
+    <div id="mobileStick"></div>
+  </div>
+  <button id="mobileJump" type="button" aria-label="Jump">JUMP</button>
+</div>
+
+<canvas id="tagLayer" aria-hidden="true"></canvas>
+
+<!-- classic 2007 top bar (Play Solo)  labels from the real client/decomp -->
+<div id="menubar">
+  <span id="menuToolbox">Toolbox</span>
+  <span id="menuEdit">Edit Mode</span>
+  <span id="menuHelp">Help...</span>
+  <span id="menuFullscreen">Fullscreen</span>
+  <span id="menuExit">Exit</span>
+</div>
+
+<div id="playerList">
+  <b>Player List</b>
+  <div class="plrow">Player1</div>
+</div>
+<div id="healthHud" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100">
+  <div id="healthBar"><div id="healthFill"></div></div>
+  <div id="healthLabel">Health</div>
+</div>
+
+<div id="chatPanel">
+  <div id="chatLog"></div>
+  <input id="chatInput" placeholder='To chat click here or press "/" key' maxlength="100" spellcheck="false">
+  <button type="button" id="safeOnlyBtn" class="safeOnlyBtn" aria-pressed="false"
+          title="Only send and see Super Safe Chat phrases">Safe Chat</button>
+</div>
+
+<div id="notif"></div>
+<div id="messageBox"></div>
+<div id="hintBox"></div>
+<div id="perfWarn" role="alert" title="Click to dismiss"></div>
+<div id="hotbar"></div>
+<div id="cameraControls">
+  <img src="content/textures/CameraTiltUp.png"   data-cam="tiltUp"   alt="Tilt Up"   title="Tilt Up">
+  <img src="content/textures/CameraZoomIn.png"   data-cam="zoomIn"   alt="Zoom In"   title="Zoom In">
+  <img src="content/textures/CameraTiltDown.png" data-cam="tiltDown" alt="Tilt Down" title="Tilt Down">
+  <img src="content/textures/CameraZoomOut.png"  data-cam="zoomOut"  alt="Zoom Out"  title="Zoom Out">
+</div>
+<button type="button" id="reportBtn" title="Report Abuse" aria-label="Report Abuse">
+  <img src="content/textures/ReportAbuse.PNG" alt="Report">
+</button>
+
+<!-- loading -->
+<div id="loadingBar" style="display:none">
+  <div class="box">
+    <b>Joining game…</b>
+    <div class="pb"><div></div></div>
+  </div>
+</div>
+
+<!-- login -->
+<div id="login">
+  <div class="inner">
+    <!-- 2007 site masthead banner (images/banner2.png, scaled to card width) -->
+    <img class="siteBanner" src="images/banner2.png" alt="ROBLOX  the classic gear sandbox">
+    <div class="titlelogo"><span id="titleLogoBounce">ROBLOX</span></div>
+    <div class="subtitle">version 0.3.368 · browser port of the 2007 client · © 2007 ROBLOX Corporation</div>
+    <!-- shown when the browser cannot create a WebGL context -->
+    <div id="webglWarn" role="alert">
+      <b>WebGL is disabled or unavailable</b>
+      This browser cannot create a WebGL context, so the 3D client cannot render.
+      Enable <b>hardware acceleration / WebGL</b> in your browser settings
+      (Chrome: Settings  System  Use hardware acceleration; Firefox:
+      <code>about:config</code>  <code>webgl.disabled</code>; Safari: Develop
+      menu  Experimental Features), then reload this page.
+      <div id="webglWarnDetail" style="margin-top:3px;font-size:11px"></div>
+      <button type="button" id="webglRetry">Reload and check again</button>
+    </div>
+    <div class="placeList" id="placeList">
+      <div class="pl" style="pointer-events:none;color:#778">Loading place list…</div>
+    </div>
+    <input type="file" id="openFile" accept=".rbxl,.rbxlx,.rbxm,.xml">
+    <div class="cfgHint">Opening a place runs its embedded scripts. Only open files you trust.</div>
+    <!-- avatar config: name + body colors (window.RBLXplayer, js/startpage.js) -->
+    <div class="avatarCfg">
+      <div class="cfgRow">
+        <label for="userName">Username:</label>
+        <input id="userName" maxlength="20" spellcheck="false" placeholder="Player1"
+               title="20 characters max: letters, numbers, one space, one underscore.">
+      </div>
+      <div class="cfgHint">Username: 20 characters max; letters and numbers; at most one space and one underscore.</div>
+      <div class="partTabsRow">
+        <div class="partTabs" id="bodyPartTabs"></div>
+        <!-- Reset = the shipped character.rbxm rig again (js/startpage.js) -->
+        <button type="button" id="bodyReset" class="tshirtBtn" title="Restore the shipped avatar: Player1, Bright blue torso, Bright yellow head/arms, Br. yellowish green legs.">Reset Avatar</button>
+      </div>
+      <div class="swatches" id="bodySwatches"></div>
+      <div class="cfgHint" id="bodyCfgHint">Pick a body part, then a brick color  applied to your character on join.</div>
+      <!-- Face: the classic smiley plus the custom Homestead contest faces. -->
+      <div class="avatarRow">
+        <span class="avatarLabel">Face:</span>
+        <span class="cfgHint">Classic + Homestead winners</span>
+      </div>
+      <div class="avatarShelf" id="faceShelf" aria-label="Face inventory"></div>
+      <!-- T-shirt (decomp ShirtGraphic.TextureId): the 2006-early-2007
+           catalog shirts, all free. Horizontal shelf under the body colors. -->
+      <div class="avatarRow">
+        <span class="avatarLabel">T-Shirt:</span>
+        <span class="cfgHint">All free  click to wear</span>
+      </div>
+      <div class="avatarShelf" id="tshirtShelf" aria-label="T-shirt inventory"></div>
+    </div>
+    <div class="tip">
+      Or drag a 2007-era <b>.rbxlx/.rbxm</b> XML file here.<br>
+      Controls after joining: WASD + Space · right-drag to turn camera · wheel to zoom · <b>/</b> to chat · 1-9/0 tools.<br>
+      Everything is embedded: no install, no account. <a href="about.html">About this port</a>.
+    </div>
+    <!-- the 2007 site's "FREE - Download and Play!" CTA (images/download.png);
+         clicking it notifies  nothing to download, everything is embedded -->
+    <img class="dlCta" id="downloadCta" src="images/download.png" alt="FREE - Download and Play!" title="FREE - Download and Play!">
+  </div>
+</div>
+
+<!-- multiplayer mode chooser: every bundled place still has Play Solo -->
+<div id="modePicker" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modeTitle">
+  <div class="netBox">
+    <h3 id="modeTitle">Play <span id="modePlace"></span></h3>
+    <div class="netHint">Choose how to play this place.</div>
+    <div class="netButtons">
+      <button type="button" id="modeSolo" class="netBtn netPrimary">Play Solo</button>
+      <button type="button" id="modePlay" class="netBtn">Play</button>
+      <button type="button" id="modeCancel" class="netBtn netQuiet">Cancel</button>
+    </div>
+    <div id="modeHint" class="netHint" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<!-- peer-hosted server browser. The relay exposes only room/player ids. -->
+<div id="serverBrowser" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="sbTitle">
+  <div class="netBox netWide">
+    <div class="sbHead">
+      <h3 id="sbTitle">Servers · <span id="sbPlace"></span></h3>
+      <div class="sbActions">
+        <button type="button" id="sbHost" class="netBtn netPrimary">Host &amp; Play</button>
+        <button type="button" id="sbHostNoPlayer" class="netBtn netQuiet"
+                title="Host the room without a local character; keep this tab open and visible, because a hidden browser tab pauses the simulation.">Host (No Player)</button>
+        <button type="button" id="sbRefresh" class="netBtn netQuiet">Refresh</button>
+      </div>
+    </div>
+    <div id="sbStatus" class="netStatus"></div>
+    <div id="sbList" class="sbList"></div>
+    <div class="netButtons">
+      <button type="button" id="sbBack" class="netBtn netQuiet">Back</button>
+      <span class="netHint">Peer-hosted rooms. No player IPs are exchanged.</span>
+    </div>
+  </div>
+</div>
+
+<!-- connected room: roster comes from the relay, not from the host's page. -->
+<div id="roomLobby" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="lobbyTitle">
+  <div class="netBox">
+    <h3 id="lobbyTitle">Room · <span id="lobbyPlace"></span></h3>
+    <div id="lobbyRoom" class="netStatus"></div>
+    <div id="lobbyHost" class="netHint"></div>
+    <div id="lobbyPlayers" class="lobbyPlayers"></div>
+    <div id="lobbyStatus" class="netStatus"></div>
+    <div class="netHint">Peer-hosted. The host controls the game; leave if it looks wrong.
+      Gameplay replication is the next build.</div>
+    <div class="netButtons">
+      <button type="button" id="lobbyLeave" class="netBtn netQuiet">Leave</button>
+    </div>
+  </div>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="js/g3d.js"></script>
+<script src="js/brickcolors.js"></script>
+<script src="js/xmlplace.js"></script>
+<script src="js/mesh.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/coreAssets.js"></script>
+<script src="js/fonts.js"></script>
+<script src="js/skyAssets.js"></script>
+<script src="js/headmesh.js"></script>
+<script src="js/world.js"></script>
+<script src="js/character.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/dynamics.js"></script>
+<script src="js/tools.js"></script>
+<script src="js/luaport.js"></script>
+<script src="js/rbxenv.js"></script>
+<script src="js/scriptport.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/safechat.js"></script>
+<script src="js/namepolicy.js"></script>
+<script src="js/faces.js"></script>
+<script src="js/tshirts.js"></script>
+<script src="js/safewords.js"></script>
+<script src="js/chatfilter.js"></script>
+<script src="js/startpage.js"></script>
+<script src="js/netconfig.js"></script>
+<script src="js/multiplayer.js"></script>
+<script src="js/netgame.js"></script>
+<script src="places/index.js"></script>
+<script src="js/main.js"></script>
+<script src="js/version.js"></script>
+<script>
+(() => {
+  const controls = document.getElementById("mobileControls");
+  const login = document.getElementById("login");
+  const pad = document.getElementById("mobileJoystick");
+  const stick = document.getElementById("mobileStick");
+  const jump = document.getElementById("mobileJump");
+  if (!controls || !pad || !stick || !jump) return;
+
+  // Initialize all input state BEFORE the first visibility update.
+  const active = new Set();
+  let pointerId = null;
+  let jumping = false;
+  const radius = 36;
+  const threshold = 11;
+
+  // main.js exposes the same Set consumed by the game's movement loop.
+  function gameKeys() {
+    return window.RBLXkeys instanceof Set ? window.RBLXkeys : null;
+  }
+  function setMovement(name, down) {
+    const keys = gameKeys();
+    if (down && !active.has(name)) {
+      active.add(name);
+      if (keys) keys.add(name);
+    } else if (!down && active.has(name)) {
+      active.delete(name);
+      if (keys) keys.delete(name);
+    }
+  }
+  function releaseMovement() {
+    for (const name of Array.from(active)) setMovement(name, false);
+  }
+  function resetStick() {
+    stick.style.transform = "translate(0px, 0px)";
+  }
+
+  function updateVisibility() {
+    const onTouchDevice = window.matchMedia("(pointer: coarse)").matches ||
+      window.matchMedia("(max-width: 800px)").matches ||
+      (navigator.maxTouchPoints || 0) > 0;
+    // Match the game loop's own start-page test exactly.
+    const loginVisible = !!login && login.style.display !== "none";
+    controls.style.display = onTouchDevice && !loginVisible ? "block" : "none";
+    if (loginVisible) {
+      releaseMovement();
+      endJump();
+    }
+  }
+
+  const observer = login ? new MutationObserver(updateVisibility) : null;
+  if (observer) observer.observe(login, {attributes:true, attributeFilter:["style", "class", "hidden"]});
+  window.addEventListener("resize", updateVisibility);
+  window.addEventListener("orientationchange", updateVisibility);
+  updateVisibility();
+
+  function moveStick(clientX, clientY) {
+    const rect = pad.getBoundingClientRect();
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance > radius) {
+      dx = dx / distance * radius;
+      dy = dy / distance * radius;
+    }
+    stick.style.transform = `translate(${dx}px, ${dy}px)`;
+    setMovement("w", dy < -threshold);
+    setMovement("s", dy > threshold);
+    setMovement("a", dx < -threshold);
+    setMovement("d", dx > threshold);
+  }
+
+  pad.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    if (pointerId !== null) return;
+    pointerId = event.pointerId;
+    try { pad.setPointerCapture(pointerId); } catch (_) {}
+    moveStick(event.clientX, event.clientY);
   });
-  bindInput(canvas);
-  bindCameraControls();
-  bindReportButton();
-  bindChrome();
-  bindSafeOnly();
-  requestAnimationFrame(loop);
-}
-
-function resize(){
-  const w=window.innerWidth, h=window.innerHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect=w/h;
-  camera.updateProjectionMatrix();
-  if (tagCanvas&&tagCtx){
-    const dpr=Math.min(window.devicePixelRatio||1, 2);
-    tagCanvas.width=Math.round(w*dpr);
-    tagCanvas.height=Math.round(h*dpr);
-    tagCtx.setTransform(dpr,0,0,dpr,0,0);
-  }
-}
-
-/* Skip all drawing while the window is blurred or the tab is hidden.  The
- * browser keeps RAF alive for a blurred-but-visible window, so without this
- * the GPU was still drawing the scene at 60 Hz behind another app. */
-function refreshRenderGate(){
-  const focused=(typeof document.hasFocus!=='function')||document.hasFocus();
-  const on=!document.hidden && document.visibilityState!=='hidden' && focused;
-  if (on===canRender) return;
-  canRender=on;
-  if (!on && renderer && renderer.renderLists){
-    try { renderer.renderLists.dispose(); } catch(_){ }
-  }
-  if (on) clock.getDelta();       /* drop the paused interval */
-}
-
-/* --------------------------- lazy place loading --------------------------- */
-function ensurePlaceScript(name){
-  const list=Array.isArray(window.PLACE_REGISTRY)? window.PLACE_REGISTRY : [];
-  if (list.indexOf(name)<0) return Promise.reject(new Error('unknown place'));
-  const file=(window.PLACE_FILES&&window.PLACE_FILES[name])||name;
-  if (!/^[A-Za-z0-9 _-]+$/.test(file)) return Promise.reject(new Error('bad place name'));
-  return new Promise((res, rej)=>{
-    const s=document.createElement('script');
-    s.src='places/'+file+'.rbxl.js';
-    s.onload=()=>res();
-    s.onerror=()=>rej(new Error('missing places/'+file+'.rbxl.js'));
-    document.head.appendChild(s);
+  pad.addEventListener("pointermove", event => {
+    if (event.pointerId !== pointerId) return;
+    event.preventDefault();
+    moveStick(event.clientX, event.clientY);
   });
-}
-
-/* A dropped/opened place is untrusted code: its Lua scripts run locally.
- * Keep the read bounded and warn before handing it to the parser. */
-function loadLocalPlace(f){
-  if (!f) return;
-  if (f.size > MAX_PLACE_BYTES) {
-    ui.notify('Place file is too large (limit '+Math.round(MAX_PLACE_BYTES/1024/1024)+' MB).');
-    return;
+  function endJoystick(event) {
+    if (event && event.pointerId !== undefined && event.pointerId !== pointerId) return;
+    pointerId = null;
+    releaseMovement();
+    resetStick();
   }
-  ui.notify('Opening a place runs its embedded scripts. Only open files you trust.');
-  const r=new FileReader();
-  r.onloadend=()=>{
-    if (typeof r.result!=='string'){ ui.notify('Could not read that place file.'); return; }
-    joinPlace(f.name.replace(/\.(rbxlx|rbxl|xml)$/i,''), r.result);
-  };
-  r.readAsText(f, 'latin1');
-}
+  pad.addEventListener("pointerup", endJoystick);
+  pad.addEventListener("pointercancel", endJoystick);
+  pad.addEventListener("lostpointercapture", () => endJoystick());
 
-async function joinPlace(name, providedText, netOpts){
-  if (!window.__webglAvailable){
-    showWebGLWarning();
-    return;
+  function endJump() {
+    if (!jumping) return;
+    jumping = false;
+    const keys = gameKeys();
+    if (keys) keys.delete(" ");
   }
-  const netMode = netOpts && (netOpts.mode === 'host' || netOpts.mode === 'client')
-    ? netOpts.mode : null;
-  const headlessHost = netMode === 'host' && !!(netOpts && netOpts.headless);
-  if (netgame) {
-    try { netgame.dispose(); } catch (_) { /* already gone */ }
-    netgame = null;
-  }
-  if (window.RBLXnetgame) window.RBLXnetgame.active = null;
-  document.getElementById('login').style.display='none';
-  document.getElementById('loadingBar').style.display='flex';
-  ui.notify('Joining game... (from '+(providedText!=null?'file':'bundled place')+')');
-  await new Promise(r=>setTimeout(r, 30));
-  try {
-    let text=providedText;
-    if (text==null){
-      await ensurePlaceScript(name);
-      text=(window.PLACE_XML||{})[name];
-      if (text==null) throw new Error('place text missing');
-    }
-    ui.notify('Parsing XML...');
-    if (/^\s*<roblox!/i.test(String(text))){
-      ui.notify('That file is a BINARY place  this 2007 port loads XML (rbxlx/2007 format).');
-      throw new Error('binary rbxl not supported (re-save the place as XML)');
-    }
-    const parsed=window.RBLXxml.parseRbx(text);
-    if (parsed.instances.length > MAX_PLACE_INSTANCES) {
-      throw new Error('Place has too many instances (limit '+MAX_PLACE_INSTANCES+').');
-    }
-    while (scene.children.length) scene.remove(scene.children[0]);
-    world=new window.RBLXworld.WorldBuilder(scene);
-    world.setCamera(camera);
-    const stats=world.build(parsed);
-    ui.notify('Built '+stats.parts+' parts ('+world.colliders.length+' colliders)...');
+  jump.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    if (jumping) return;
+    jumping = true;
+    try { jump.setPointerCapture(event.pointerId); } catch (_) {}
+    const keys = gameKeys();
+    if (keys) keys.add(" ");
+  });
+  jump.addEventListener("pointerup", endJump);
+  jump.addEventListener("pointercancel", endJump);
+  jump.addEventListener("lostpointercapture", endJump);
 
-    /* A joiner needs the bridge state for applying replicated parts, but
-     * must not run the place's server Scripts. forPlace(..., null) sets up
-     * the DataModel map without a local scripted character. */
-    if (netMode === 'client' && window.RBLXenv && window.RBLXenv.forPlace){
-      window.RBLXenv.forPlace(parsed, world, ui, null);
-      window.RBLXenv.state.netEnabled = false;
-    }
-
-    // camera defaults from any Camera instance in file (2007 files carry one)
-    const camInst=parsed.instances.find(i=>i.cls==='Camera' && i.props.CFrame);
-    if (camInst){
-      const o=camInst.props.CFrame.rot;
-      const look=new THREE.Vector3(-o[2], -o[5], -o[8]);   // LookVector = -col3
-      cam.yaw=Math.atan2(-look.x, -look.z);
-      cam.pitch=0.42;
-    }
-
-    // classic Backpack hotbar: StarterPack contents were replicated into
-    // Player.Backpack by rbxenv.buildGameTree; world.inventory keeps the
-    // .rbxl traversal order (HopperBins and generic Tools).
-    const binNames={0:'Script',1:'GameTool',2:'Grab',3:'Clone',4:'Hammer',5:'Slingshot',6:'Rocket',7:'Laser'};
-    const inv=(world.inventory&&world.inventory.length)? world.inventory
-              : world.hoppers.concat(world.tools||[]);
-    const toolList=inv.map(h=>{
-      const isBin=h.cls==='HopperBin';
-      const bt=isBin? (('BinType' in h.props)? h.props.BinType : 1) : null;
-      const tid=h.props.TextureId;
-      const texUrl=(tid && (tid.url||tid.binary)) || null;
-      const nm=h.props.Name||(isBin? (binNames[bt]||('Bin '+bt)) : 'Tool');
-      /* decomp BackpackItem draw: try the TextureId first; when it does
-       * not load, FUN_005e8100 is called and draws the item's Name as the
-       * slot text.  No generic icon fallback. */
-      return { inst:h, kind:h.cls, name:nm, binType:bt,
-               icon: texUrl || null };
-    });
-    ui.setTools(toolList);
-
-    ui.onSelectTool=(i, t)=>{
-      if (netMode === 'client' && netgame){
-        netgame.equipTool(t);
-        return;
-      }
-      if (!tools) return;
-      if (!t){
-        tools.unequip();
-        if (netgame && netgame.mode === 'host') netgame.localTool = null;
-        return;
-      }
-      tools.equip(t.inst, character);
-      if (netgame && netgame.mode === 'host') netgame.localTool = t.binType || null;
-      ui.chat('Equipped: '+t.name, null, '#ffff00');   // tips = yellow (class 6 switch, decomp FUN_005b8060)
-    };
-
-    if (!headlessHost) {
-      await spawn(parsed, netMode);
-    } else {
-      /* Host without a local character: the local tab is the dedicated
-       * authority. It still runs place scripts and remote simulations. */
-      if (character){ scene.remove(character.group); character=null; }
-      controller=null;
-      tools=null;
-      world.character=null;
-      if (window.RBLXdyn){
-        if (!window.RBLXdyn._ready || window.RBLXdyn.world!==world)
-          window.RBLXdyn.init(world);
-        if (world.refreshControllerFlags) world.refreshControllerFlags();
-      }
-    }
-
-    if (netMode !== 'client') {
-      sjobs=new window.RBLXscript.PlaceScriptRunner(world, ui, character);
-      sjobs.init(parsed);
-      /* PlaySolo creates the local Player first, then runs the place scripts;
-       * the engine's scripts are already running when the player enters, so
-       * `game.Players.ChildAdded` fires for it.  Replay that ordering here:
-       * launch the script bodies, fire the join event, then let the handlers
-       * (Haunted / Rocket Car Rally spawn scripts) place the character before
-       * the first frame is shown. */
-      if (window.RBLXenv&&window.RBLXenv.firePlayerAdded){
-        window.RBLXenv.tickScripts(0);
-        window.RBLXenv.firePlayerAdded();
-        window.RBLXenv.tickScripts(0);
-      }
-    } else {
-      sjobs=null;
-    }
-
-    if (netMode !== 'host' && window.RBLXenv && window.RBLXenv.state){
-      window.RBLXenv.state.netEnabled=false;
-    }
-
-    if (netMode && window.RBLXnetgame) {
-      netgame=new window.RBLXnetgame.NetGame({
-        mode:netMode,
-        session:netOpts.session,
-        scene, world, ui, character, controller, parsed
-      });
-      window.RBLXnetgame.active=netgame;
-      netgame.start();
-    }
-
-    document.getElementById('loadingBar').style.display='none';
-    ui.showInGameHUD();
-    if (headlessHost){
-      if (ui.$hotbar) ui.$hotbar.style.display='none';
-      const hh=document.getElementById('healthHud');
-      if (hh) hh.style.display='none';
-      ui.notify('Hosting without a local player. Keep this tab open and visible; joiners can play.');
-    }
-    /* high-part-count places can stutter on older hardware; the banner
-     * carries the actual Workspace part total (threshold in ui.js) */
-    ui.warnIfHighPartCount(stats.parts);
-    if (window.RBLXsafechat) window.RBLXsafechat.mount();
-    ui.chat(headlessHost
-      ? 'Hosting without a local player · joiners can play'
-      : 'WASD move · Space jump · right-drag camera · wheel zoom · / chat · 1-0 tools' +
-        (netMode === 'client' ? ' · peer-hosted room' : ''), null, '#ffff00');
-  } catch (err){
-    console.error(err);
-    ui.notify('Join failed: '+(err.message||err));
-    if (netOpts && netOpts.session && netOpts.session.close){
-      try { netOpts.session.close(); } catch (_) { /* already closed */ }
-    }
-    document.getElementById('login').style.display='block';
-    document.getElementById('login').scrollTop=0;     // the site opens at the very top
-    document.getElementById('loadingBar').style.display='none';
-  }
-}
-
-/* --------------------------- PlaySolo.lua flow --------------------------- */
-async function spawn(parsed, netMode){
-  if (character){ scene.remove(character.group); character=null; }
-  let name=(window.RBLXplayer&&window.RBLXplayer.name)||'Player1';
-  if (window.RBLXnamepolicy) name=window.RBLXnamepolicy.clean(name);
-  character=new window.RBLXcharacter.Character(scene, world, name);
-  world.character=character;
-  firstPerson=false;      /* a respawn after a first-person death must re-hide the rig */
-  await character.load();
-  /* start-page body colors (startpage.js)  recolor on every LoadCharacter */
-  character.applyBodyColors(window.RBLXplayer&&window.RBLXplayer.colors);
-  if (ui.setPlayers) ui.setPlayers([{name:name, self:true}]);
-  ui.health(1);
-  /* LoadCharacter spawn selection  RBX::SpawnerService (decomp
-   * FUN_005a06d0): a uniformly random SpawnLocation from the registry;
-   * the spawn point is the pad's CFrame position + 7 studs in Y (it is the
-   * character's PrimaryPart/Torso position, so the feet start ~3 studs
-   * above the pad and gravity settles the rig).  With no SpawnLocation the
-   * service returns (0, 100, 0), the classic "fall into the map" spawn.
-   * `rand() % count` is the engine's shuffle, including the first join. */
-  const pads=world.spawnPoints.filter(s=>!s.destroyed);
-  if (pads.length){
-    const sp=(window.RBLXenv&&window.RBLXenv.chooseSpawnPad)
-      ? window.RBLXenv.chooseSpawnPad(pads, parsed)
-      : pads[Math.floor(Math.random()*pads.length)];
-    const P=sp.cf.pos, R=sp.cf.rot;
-    character.group.position.set(P.x, P.y + 7.0, P.z);
-    // face the pad's front (LookVector = -col3); camera looks the same way
-    const look=new THREE.Vector3(-R[2], -R[5], -R[8]);
-    cam.yaw=Math.atan2(-look.x, -look.z);
-  } else {
-    character.group.position.set(0, 100, 0);
-    ui.notify('No SpawnLocation found  spawning at (0, 100, 0), like PlaySolo.');
-  }
-  /* humanoidSound: the Jumping event plays button.wav (one per jump req) */
-  character.onJumped=()=>window.Sounds.sound('button.wav', {volume:0.4});
-  character.onDeath=()=>{
-    ui.notify('You died.' + (netMode ? ' Respawning in 5 seconds...' : ''));
-    if (!netMode) {
-      if (sjobs) sjobs.registerWipeout();
-      setTimeout(spawnAll, 5000);      // PlaySolo: Died:connect → wait(5) → LoadCharacter
-    }
-  };
-  controller=new window.RBLXphysics.Humanoid(character, world);
-  if (netMode !== 'client' && window.RBLXdyn){
-    /* assembly physics picks up where the load-weld left off; the
-     * character rides moving assemblies (beacon pads) */
-    if (!window.RBLXdyn._ready || window.RBLXdyn.world!==world)
-      window.RBLXdyn.init(world);
-    /* the load-time flag pass only knows Anchored; now that the weld/glue
-     * graph exists, drop flags on static scenery (HQ castle/trees) */
-    if (world.refreshControllerFlags) world.refreshControllerFlags();
-    window.RBLXdyn.setCharacter(character);
-  }
-  if (netMode === 'client') {
-    tools=null;
-  } else {
-    tools=new window.RBLXtools.ToolManager(scene, world, camera);
-    tools.setCharacter(character);
-  }
-}
-function spawnAll(){
-  if (!world) return;
-  if (window.RBLXnetgame) window.RBLXnetgame.active = null;
-  if (tools && tools.unequip) tools.unequip();   // drop tool selection from the old rig
-  tools=null;
-  if (ui.clearToolSelection) ui.clearToolSelection();
-  if (character){ scene.remove(character.group); character=null; }
-  spawn().then(()=>{
-    /* PlaySolo: LoadCharacter sets Player.Character; fire the classic
-     * Changed("Character") so the place's own respawn scripts run.  They
-     * relocate the new rig within this tick, before it is rendered. */
-    if (sjobs) sjobs.setCharacter(character);
-    if (window.RBLXenv&&window.RBLXenv.firePlayerChanged){
-      window.RBLXenv.firePlayerChanged('Character');
-      window.RBLXenv.tickScripts(0);
+  window.addEventListener("blur", () => {
+    endJoystick();
+    endJump();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      endJoystick();
+      endJump();
     }
   });
-}
-
-/* ---------- Lua translation layer driver (fires Stepped + scripts) ---------- */
-function luaTick(dt){
-  const E=window.RBLXenv;
-  if (!E||!window.RBLXlua||!E.state||!E.state.gameInst) return;
-  try {
-    E.fireStepped(dt);              /* movers integrate + Touched/Stepped/Died fire */
-    window.RBLXlua.sched.tick(dt);  /* scripts resume: waiters, handlers, loops */
-  } catch (err){
-    if (!E.state.luaErrShown){
-      E.state.luaErrShown=true;
-      console.error('[rbxenv] scheduler error: '+(err&&err.stack||err));
-    }
-  }
-}
-
-/* --------------------------- classic input --------------------------- */
-function bindInput(canvas){
-  canvas.addEventListener('mousedown', e=>{
-    window.Sounds.resume();
-    if (e.button===0){ mouse.leftDown=true; mouse.leftPressed=true; }
-    else if (e.button===2){ mouse.rightDown=true; }
-    mouse.x=e.clientX; mouse.y=e.clientY;
-  });
-  window.addEventListener('mouseup', e=>{
-    if (e.button===0) mouse.leftDown=false;
-    else if (e.button===2) mouse.rightDown=false;
-  });
-  canvas.addEventListener('contextmenu', e=>e.preventDefault());
-
-  /* Mobile camera: drag with a finger on the right half of the game view.
-   * This is deliberately separate from the left-side movement joystick and
-   * does not change the existing desktop right-mouse-drag controls. */
-  let touchCameraPointer=null;
-  let touchCameraX=0, touchCameraY=0;
-  canvas.style.touchAction='none';
-  canvas.addEventListener('pointerdown', e=>{
-    if (e.pointerType!=='touch' || touchCameraPointer!==null) return;
-    if (e.clientX < window.innerWidth*0.42) return; // left side is for the joystick
-    if (e.target && e.target.closest &&
-        e.target.closest('#mobileControls, #cameraControls, #chat, input, button')) return;
-    touchCameraPointer=e.pointerId;
-    touchCameraX=e.clientX;
-    touchCameraY=e.clientY;
-    try { canvas.setPointerCapture(e.pointerId); } catch(_){}
-    e.preventDefault();
-  }, {passive:false});
-  canvas.addEventListener('pointermove', e=>{
-    if (e.pointerType!=='touch' || e.pointerId!==touchCameraPointer) return;
-    const dx=e.clientX-touchCameraX;
-    const dy=e.clientY-touchCameraY;
-    touchCameraX=e.clientX;
-    touchCameraY=e.clientY;
-    cam.yaw-=dx*0.0052;
-    cam.pitch+=dy*0.0035;
-    cam.pitch=Math.max(-1.25, Math.min(1.25, cam.pitch));
-    e.preventDefault();
-  }, {passive:false});
-  const endTouchCamera=e=>{
-    if (e.pointerId!==touchCameraPointer) return;
-    touchCameraPointer=null;
-  };
-  canvas.addEventListener('pointerup', endTouchCamera);
-  canvas.addEventListener('pointercancel', endTouchCamera);
-  canvas.addEventListener('lostpointercapture', endTouchCamera);
-
-  window.addEventListener('mousemove', e=>{
-    const dx=e.movementX||0, dy=e.movementY||0;
-    mouse.x=e.clientX; mouse.y=e.clientY;
-    if (mouse.rightDown){
-      cam.yaw  -= dx*0.0052;
-      /* cam.pitch is the boom elevation: mouse-up (dy<0) lowers the boom
-       * and tilts the view up, matching the CameraTiltUp HUD button. */
-      cam.pitch+= dy*0.0035;
-      cam.pitch=Math.max(-1.25, Math.min(1.25, cam.pitch));
-    }
-  });
-  window.addEventListener('wheel', e=>{
-    // start page visible → the site's own scroller handles the wheel natively;
-    // only in-game is the wheel bound to camera zoom
-    if (document.getElementById('login').style.display!=='none') return;
-    cam.distance=Math.max(3, Math.min(60, cam.distance+Math.sign(e.deltaY)*2));
-    e.preventDefault();
-  }, { passive:false });
-
-  const keys=new Set();
-  window.RBLXkeys=keys;           /* Controller input bridge (dynamics.js) */
-  window.addEventListener('keydown', e=>{
-    if (e.target===ui.$chatInput) return;
-    if (e.target && e.target.tagName==='INPUT') return;   // typing on the start page (username box)
-    const k=(e.key.length===1)? e.key.toLowerCase() : e.key;
-    if (k==='/'){
-      e.preventDefault();
-      if (window.RBLXsafeOnlyMode){
-        if (ui.notify) ui.notify('Safe Chat only: use the speech bubble.');
-      } else {
-        ui.showChatInput();
-      }
-      return;
-    }
-    if (e.key===' '){ e.preventDefault(); }
-    keys.add(k);
-    if (tools) tools.keyDown(k);
-    if (/^[0-9]$/.test(k)) ui.selectTool(k==='0'?9:(+k-1));
-  });
-  window.addEventListener('keyup', e=>{
-    const k=(e.key.length===1)? e.key.toLowerCase() : e.key;
-    keys.delete(k);
-    if (tools) tools.keyUp(k);
-  });
-  window.addEventListener('blur', ()=>{ keys.clear(); if (tools) tools.releaseKeys(); });
-  input.keys=keys;
-
-  ui.$chatInput.addEventListener('keydown', e=>{
-    if (e.key==='Enter'){
-      if (window.RBLXsafeOnlyMode){
-        ui.$chatInput.value='';
-        ui.notify('Safe Chat only: use the speech bubble.');
-        e.preventDefault();
-        return;
-      }
-      const t=ui.$chatInput.value.trim();
-      if (t){
-        if (netgame && netgame.chat) netgame.chat(t);
-        else if (performance.now() < localMuteUntil) {
-          ui.notify('Muted for ' + Math.ceil((localMuteUntil - performance.now()) / 1000) + 's.');
-        } else {
-          var result = window.RBLXchatfilter
-            ? window.RBLXchatfilter.clean(t)
-            : { ok: true, text: t };
-          if (!result.ok) ui.notify(result.error);
-          else if (result.slur) {
-            localMuteUntil = performance.now() + 60000;
-            ui.showSystemMessage('Stop');
-            clearTimeout(localStopTimer);
-            localStopTimer = setTimeout(()=>ui.hideSystemMessage(), 2000);
-          } else ui.chat(result.text, (character&&character.playerName)||'Player1');
-        }
-      }
-      ui.$chatInput.value='';
-      ui.hideChatInput();
-      window.Sounds.sound('clickfast.wav', {volume:0.4});
-      e.preventDefault();
-    } else if (e.key==='Escape'){
-      ui.$chatInput.value='';
-      ui.hideChatInput();
-      e.preventDefault();
-    }
-  });
-  /* clicking the chat fold opens the native-style prompt */
-  if (ui.$chatList){
-    ui.$chatList.addEventListener('mousedown', e=>{
-      e.preventDefault();
-      if (window.RBLXsafeOnlyMode){
-        ui.notify('Safe Chat only: use the speech bubble.');
-        return;
-      }
-      ui.showChatInput();
-    });
-  }
-}
-
-/* The client's Report button (shipped ReportAbuse art) above the camera
- * pad.  Hover/press swap the shipped _ovr/_dn frames. */
-function bindReportButton(){
-  const b=document.getElementById('reportBtn');
-  if (!b) return;
-  const img=b.querySelector&&b.querySelector('img');
-  const set=s=>{ if (img) img.src='content/textures/ReportAbuse'+s+'.PNG'; };
-  b.addEventListener('mouseenter',()=>set('_ovr'));
-  b.addEventListener('mouseleave',()=>set(''));
-  b.addEventListener('mousedown',()=>set('_dn'));
-  b.addEventListener('mouseup',()=>set('_ovr'));
-}
-
-/* The index chrome used inline onclick handlers; CSP now blocks those, so
- * bind the same actions here. */
-function bindChrome(){
-  const bind=(id,fn)=>{
-    const el=document.getElementById(id);
-    if (el) el.addEventListener('click',fn);
-  };
-  bind('menuToolbox',()=>ui.notify('Toolbox is part of the studio build, not this play client.'));
-  bind('menuEdit',()=>ui.notify('This is the play client.'));
-  bind('menuHelp',()=>ui.notify('WASD move · Space jump · right-drag camera · wheel zoom · / chat · 1-0 tools'));
-  bind('menuFullscreen',()=>{
-    try {
-      if (document.documentElement.requestFullscreen)
-        document.documentElement.requestFullscreen().catch(()=>{});
-    } catch(_){}
-  });
-  bind('menuExit',()=>{ if (window.__leaveGame) window.__leaveGame(); });
-  bind('perfWarn',()=>ui.hidePerfWarning());
-  bind('reportBtn',()=>ui.notify('Report Abuse is unavailable in this offline port.'));
-  bind('downloadCta',()=>ui.notify('Nothing to download  you are already playing the 2007 client in your browser. Pick a place above!'));
-}
-
-/* Per-player chat policy: when on, the typed box is disabled and only the
- * Super Safe Chat phrasebook can send; received messages are accepted only
- * if they are exact phrases from the shipped tree. */
-function applySafeOnly(on, announce){
-  on=!!on;
-  window.RBLXsafeOnlyMode=on;
-  try { localStorage.setItem('RBLXsafeOnly', on?'1':'0'); } catch(_){}
-  const input=document.getElementById('chatInput');
-  if (input){
-    input.disabled=on;
-    if (on) input.value='';
-    input.placeholder=on
-      ? 'Safe Chat only: use the speech bubble'
-      : 'To chat click here or press "/" key';
-    if (on) input.blur();
-  }
-  if (on){
-    const log=document.getElementById('chatLog');
-    if (log) log.innerHTML='';
-  }
-  const btn=document.getElementById('safeOnlyBtn');
-  if (btn){
-    btn.setAttribute('aria-pressed', on?'true':'false');
-    btn.textContent=on?'Safe Chat: ON':'Safe Chat: OFF';
-    btn.title=on
-      ? 'Safe Chat only: send and see Super Safe Chat phrases. Click for free chat.'
-      : 'Free chat. Click to allow only Super Safe Chat phrases.';
-  }
-  if (netgame && netgame.setSafeOnly) netgame.setSafeOnly(on);
-  if (announce) ui.notify(on
-    ? 'Safe Chat only: use the speech bubble.'
-    : 'Free chat enabled.');
-}
-function bindSafeOnly(){
-  let on=false;
-  try { on=localStorage.getItem('RBLXsafeOnly')==='1'; } catch(_){}
-  applySafeOnly(on, false);
-  const btn=document.getElementById('safeOnlyBtn');
-  if (btn) btn.addEventListener('click',()=>applySafeOnly(!window.RBLXsafeOnlyMode, true));
-}
-/* The client's lower-right camera pad (CameraTiltUp/ZoomIn/TiltDown/ZoomOut
- * circle icons, two columns).  Each press is one step, like the toolbar
- * buttons: tilt 0.12 rad, zoom 2 studs (the wheel step). */
-function bindCameraControls(){
-  const box=document.getElementById('cameraControls');
-  if (!box) return;
-  const actions={
-    tiltUp:  ()=>{ cam.pitch=Math.max(-1.25, cam.pitch-0.12); },
-    tiltDown:()=>{ cam.pitch=Math.min( 1.25, cam.pitch+0.12); },
-    zoomIn:  ()=>{ cam.distance=Math.max(3, cam.distance-2); },
-    zoomOut: ()=>{ cam.distance=Math.min(60, cam.distance+2); }
-  };
-  box.addEventListener('mousedown', e=>{
-    const img=e.target.closest&&e.target.closest('img[data-cam]');
-    if (!img) return;
-    e.preventDefault();
-    const f=actions[img.dataset.cam];
-    if (f) f();
-  });
-  box.addEventListener('dragstart', e=>e.preventDefault());
-}
-
-/* --------------------------- 2007 main loop --------------------------- */
-const STEP=1/60;
-let acc=0;
-/* scratch vectors: avoid four Vector3 allocations per step/frame (pure GC
- * churn at 60 Hz) */
-const _fdir=new THREE.Vector3(), _rdir=new THREE.Vector3();
-const _camTarget=new THREE.Vector3(), _camBack=new THREE.Vector3(), _camFwd=new THREE.Vector3();
-function loop(){
-  requestAnimationFrame(loop);
-  /* Nothing in the 3D world needs updating while the start page (which is
-   * an opaque DOM overlay) is up: skip the step/render work entirely and
-   * just discard elapsed time so joining does not run a catch-up burst. */
-  if (!world || (loginEl && loginEl.style.display!=='none')){
-    clock.getDelta(); acc=0; return;
-  }
-  const t0=performance.now();
-  const dt=Math.min(0.05, clock.getDelta());
-  acc+=dt;
-  let n=0;
-  while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
-  const t1=performance.now();
-  if (canRender) render(dt);
-  const t2=performance.now();
-  perf.frames++;
-  perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
-  perf.lastStepMs=t1-t0; perf.lastRenderMs=t2-t1;
-}
-
-function step(dt){
-  const keys=(input.keys)||new Set();
-  const fwd=(keys.has('w')?1:0)-(keys.has('s')?1:0);
-  const side=(keys.has('d')?1:0)-(keys.has('a')?1:0);
-  input.jump=keys.has(' ');
-  input.climbAxis=fwd;   /* on a ladder W climbs up, S climbs down */
-  let t=performance.now();
-  if (window.RBLXdyn&&window.RBLXdyn._ready) window.RBLXdyn.step(dt);   /* assembly physics */
-  let t2=performance.now(); perf.dynMs+=t2-t; t=t2;
-  if (character && controller){
-    // camera-relative move basis: forward = (-sin yaw, 0, -cos yaw)
-    const cy=Math.cos(cam.yaw), sy=Math.sin(cam.yaw);
-    input.moveDir.copy(_fdir.set(-sy, 0, -cy)).multiplyScalar(fwd)
-                .addScaledVector(_rdir.set(cy, 0, -sy), side);
-    controller.step(dt, input);
-    character.step(dt, input);
-  }
-  t2=performance.now(); perf.charMs+=t2-t; t=t2;
-  if (tools){
-    tools.update(dt, mouse, character);
-  }
-  t2=performance.now(); perf.toolsMs+=t2-t; t=t2;
-  if (netgame){
-    netgame.setMouse(mouse, camera);
-    netgame.step(dt, input, character, controller);
-  }
-  t2=performance.now(); perf.toolsMs+=t2-t; t=t2;
-  /* leftPressed is a per-tick edge (like Input.IsPressed): consume it each
-   * step so a single click can't leak into later tool equips (the "gears
-   * auto-fire on equip" bug) */
-  mouse.leftPressed=false;
-  if (sjobs){
-    sjobs.step(dt);
-    if (sjobs.character!==character) sjobs.setCharacter(character);
-    t2=performance.now(); perf.sjobsMs+=t2-t; t=t2;
-    luaTick(dt);
-  }
-  t2=performance.now(); perf.luaMs+=t2-t; t=t2;
-  if (character) ui.health(character.health/character.maxHealth);
-  perf.uiMs+=performance.now()-t;
-}
-
-function render(dt){
-  const rt0=performance.now();
-  const target=_camTarget;
-  if (character && character.rigReady){
-    const p=character.group.position;
-    target.set(p.x, p.y+2.2, p.z);
-    const cp=Math.cos(cam.pitch), sp2=Math.sin(cam.pitch);
-    const back=_camBack.set(Math.sin(cam.yaw)*cp, sp2, Math.cos(cam.yaw)*cp);
-    /* Classic camera boom: pull in before the view crosses solid geometry
-     * instead of rendering through walls.  rayHit skips CanCollide=false
-     * parts and is exact against each part's OBB. */
-    let dist=cam.distance;
-    if (world && world.rayHit && dist>0.01){
-      const hit=world.rayHit(target, back, dist+0.4);
-      if (hit) dist=Math.max(1.2, hit.distance-0.35);
-    }
-    camera.position.copy(target).addScaledVector(back, dist);
-    camera.lookAt(target);
-    // first person under 6 studs: hide the rig like the classic client
-    const fp=dist<6;
-    if (fp!==firstPerson){
-      firstPerson=fp;
-      character.group.visible=!fp;
-    }
-  } else if (world){
-    const t=performance.now()*0.0001;
-    camera.position.set(Math.cos(t)*60, 30, Math.sin(t)*60);
-    camera.lookAt(0, 10, 0);
-  }
-  /* FMOD listener follows the camera (positional Sound instances) */
-  if (window.Sounds && window.Sounds.setListener){
-    camera.getWorldDirection(_camFwd);
-    window.Sounds.setListener(camera.position, _camFwd, camera.up);
-  }
-  /* overhead tags are screen-space 2D text drawn after the camera pose is
-   * final (FUN_005a59f0 projects Head+1.5 and draws, never a 3D sprite) */
-  if (tagCtx && window.RBLXcharacter){
-    const C=window.RBLXcharacter.Character;
-    if (C && C.renderTags) C.renderTags(tagCtx, camera, window.innerWidth, window.innerHeight);
-  }
-  if (world && world.skyMesh) world.skyMesh.position.copy(camera.position);
-  if (world && world.billboardCelestial) world.billboardCelestial(camera);
-  const rt1=performance.now();
-  if (world && world.frameUpdate) world.frameUpdate();   /* merged static batches */
-  const rt2=performance.now();
-  renderer.render(scene, camera);
-  const rt3=performance.now();
-  perf.cameraMs+=rt1-rt0; perf.frameUpdateMs+=rt2-rt1; perf.drawMs+=rt3-rt2;
-}
-
-window.addEventListener('load', boot);
-/* The relay lobby calls this after welcome. Host & Play enters the world;
- * a joiner loads the same static place and receives host snapshots. */
-window.RBLXstartNetworkGame = async function (payload) {
-  if (!payload || !payload.session) return;
-  await joinPlace(payload.session.place, null, payload);
-};
-window.__leaveGame=()=>{ location.reload(); };
 })();
+</script>
+</body>
+</html>
