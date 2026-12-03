@@ -2,21 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<!-- Content-Security-Policy: everything this client needs is local or
-     embedded, plus the one configured multiplayer relay.  This keeps a
-     place file's TextureId/SoundId URLs (and any injected markup) from
-     phoning home.
-     - style-src keeps 'unsafe-inline' for the page's CSS; script-src does
-       not. The only inline script left is the JSON-LD block, allowed by
-       its SHA-256 hash. All chrome handlers are bound from js/main.js.
-     - data: carries the embedded fonts, sky textures, sounds and the
-       base64 assets some places ship; blob: is the T-shirt preview.
-     - file: keeps double-click (file://) usage working, where 'self' does
-       not match a usable origin.
-     - The local relay origins are for development.  When you set
-       RBLX_RELAY_URL in js/netconfig.js, add its exact HTTPS and WSS
-       origins here and remove the local ones if you do not need them. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- Content-Security-Policy: connections are limited to this page's
+     own origin, the Goodblox Render service, and the Goodblox custom domain.
+     The multiplayer relay must be served by the Render service at /rooms
+     and /play. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, no install, no account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
