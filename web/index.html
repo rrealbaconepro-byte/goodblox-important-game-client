@@ -16,7 +16,7 @@
      - The local relay origins are for development.  When you set
        RBLX_RELAY_URL in js/netconfig.js, add its exact HTTPS and WSS
        origins here and remove the local ones if you do not need them. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-X2x9sv4Q6ywoZzNznhf3lWDGRdcoi1uectYD7AvtavM='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-bMCpjgDsa0yKG9afjDLPwD7Epj9MKhrtKVzHZuh5RNM='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, no install, no account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -557,20 +557,19 @@ input{ cursor:text; }
   const radius = 36;
   const threshold = 11;
 
-  function sendKey(info, type) {
-    document.dispatchEvent(new KeyboardEvent(type, {
-      key:info.key, code:info.code, keyCode:info.keyCode,
-      which:info.keyCode, bubbles:true, cancelable:true
-    }));
+  // main.js exposes the real keyboard state as window.RBLXkeys.
+  // Write to that Set directly so the engine's 60 Hz input loop sees touch input.
+  function gameKeys() {
+    return window.RBLXkeys instanceof Set ? window.RBLXkeys : null;
   }
   function setMovement(name, down) {
-    const info = keyInfo[name];
+    const keys = gameKeys();
     if (down && !active.has(name)) {
       active.add(name);
-      sendKey(info, "keydown");
+      if (keys) keys.add(name);
     } else if (!down && active.has(name)) {
       active.delete(name);
-      sendKey(info, "keyup");
+      if (keys) keys.delete(name);
     }
   }
   function releaseMovement() {
@@ -622,23 +621,19 @@ input{ cursor:text; }
   });
 
   let jumping = false;
-  function jumpEvent(type) {
-    document.dispatchEvent(new KeyboardEvent(type, {
-      key:" ", code:"Space", keyCode:32, which:32,
-      bubbles:true, cancelable:true
-    }));
-  }
   function endJump() {
     if (!jumping) return;
     jumping = false;
-    jumpEvent("keyup");
+    const keys = gameKeys();
+    if (keys) keys.delete(" ");
   }
   jump.addEventListener("pointerdown", event => {
     event.preventDefault();
     if (jumping) return;
     jumping = true;
     jump.setPointerCapture(event.pointerId);
-    jumpEvent("keydown");
+    const keys = gameKeys();
+    if (keys) keys.add(" ");
   });
   jump.addEventListener("pointerup", endJump);
   jump.addEventListener("pointercancel", endJump);
