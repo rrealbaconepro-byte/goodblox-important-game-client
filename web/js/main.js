@@ -101,12 +101,7 @@ function boot(){
        * RenderDevice.  RBLXg3d is the literal state-layer port; it owns
        * the GL context and consumes the same three.js scene graph.
        * preserveDrawingBuffer lets callers extract pixels. */
-      /* Mobile GPUs benefit from avoiding multisample antialiasing. Keep
-       * the desktop setting, but use a lighter context on touch devices. */
-      const touchDevice=('ontouchstart' in window) ||
-        (navigator.maxTouchPoints||0)>0 ||
-        (window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
-      const opts={ canvas, antialias:!touchDevice, preserveDrawingBuffer:true,
+      const opts={ canvas, antialias:true, preserveDrawingBuffer:true,
                    powerPreference:'high-performance' };
       renderer=window.RBLXg3d
         ? new window.RBLXg3d.Renderer(opts)
@@ -137,12 +132,7 @@ function boot(){
       canvas.toBlob(b=>{ if (cb) cb(b); }, type||'image/png', quality);
     } catch(e){ if (cb) cb(null); }
   };
-  /* Limit expensive high-DPI rendering. On phones/tablets this can cut
-   * the number of pixels sent to the GPU substantially. */
-  const touchDevice=('ontouchstart' in window) ||
-    (navigator.maxTouchPoints||0)>0 ||
-    (window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, touchDevice?1.25:1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
   scene=new THREE.Scene();
   camera=new THREE.PerspectiveCamera(70, 1, 0.4, 6000);
   window.__camera=camera;          // world.rayFromCamera fallback
@@ -513,25 +503,26 @@ function bindInput(canvas){
     if (e.button===0) mouse.leftDown=false;
     else if (e.button===2) mouse.rightDown=false;
   });
-  canvas.addEventListener('contextmenu', e=>e.preventDefault());
-
-  /* Mobile camera: drag with a finger on the right half of the game view.
-   * This is deliberately separate from the left-side movement joystick and
-   * does not change the existing desktop right-mouse-drag controls. */
+  /* Mobile camera: drag on the right side of the game canvas.
+   * Keep this separate from the left-side movement joystick and the
+   * on-screen jump button. Pointer capture lets the drag continue even
+   * when the finger moves beyond the canvas edge. */
   let touchCameraPointer=null;
   let touchCameraX=0, touchCameraY=0;
   canvas.style.touchAction='none';
   canvas.addEventListener('pointerdown', e=>{
-    if (e.pointerType!=='touch' || touchCameraPointer!==null) return;
-    if (e.clientX < window.innerWidth*0.42) return; // left side is for the joystick
-    if (e.target && e.target.closest &&
-        e.target.closest('#mobileControls, #cameraControls, #chat, input, button')) return;
+    if (e.pointerType!=='touch') return;
+    if (document.getElementById('login') &&
+        document.getElementById('login').style.display!=='none') return;
+    /* Reserve the left portion of the screen for the movement joystick. */
+    if (e.clientX < window.innerWidth*0.42) return;
+    if (touchCameraPointer!==null) return;
     touchCameraPointer=e.pointerId;
     touchCameraX=e.clientX;
     touchCameraY=e.clientY;
     try { canvas.setPointerCapture(e.pointerId); } catch(_){}
     e.preventDefault();
-  }, {passive:false});
+  });
   canvas.addEventListener('pointermove', e=>{
     if (e.pointerType!=='touch' || e.pointerId!==touchCameraPointer) return;
     const dx=e.clientX-touchCameraX;
@@ -539,10 +530,11 @@ function bindInput(canvas){
     touchCameraX=e.clientX;
     touchCameraY=e.clientY;
     cam.yaw-=dx*0.0052;
+    /* Match the original mouse camera's vertical drag direction. */
     cam.pitch+=dy*0.0035;
     cam.pitch=Math.max(-1.25, Math.min(1.25, cam.pitch));
     e.preventDefault();
-  }, {passive:false});
+  });
   const endTouchCamera=e=>{
     if (e.pointerId!==touchCameraPointer) return;
     touchCameraPointer=null;
@@ -551,6 +543,7 @@ function bindInput(canvas){
   canvas.addEventListener('pointercancel', endTouchCamera);
   canvas.addEventListener('lostpointercapture', endTouchCamera);
 
+  canvas.addEventListener('contextmenu', e=>e.preventDefault());
   window.addEventListener('mousemove', e=>{
     const dx=e.movementX||0, dy=e.movementY||0;
     mouse.x=e.clientX; mouse.y=e.clientY;
@@ -747,13 +740,6 @@ function bindCameraControls(){
 /* --------------------------- 2007 main loop --------------------------- */
 const STEP=1/60;
 let acc=0;
-/* Adaptive rendering: keep the simulation at its normal fixed-step rate,
- * but reduce GPU submissions to 30 FPS if rendered frames stay expensive.
- * Restore 60 FPS only after a sustained period of healthy frame times. */
-let renderInterval=1000/60;
-let lastRenderAt=0;
-let slowRenderSamples=0;
-let fastRenderSamples=0;
 /* scratch vectors: avoid four Vector3 allocations per step/frame (pure GC
  * churn at 60 Hz) */
 const _fdir=new THREE.Vector3(), _rdir=new THREE.Vector3();
@@ -772,34 +758,8 @@ function loop(){
   let n=0;
   while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
   const t1=performance.now();
-  let didRender=false;
-  if (canRender && (t1-lastRenderAt)>=renderInterval){
-    render(dt);
-    lastRenderAt=performance.now();
-    didRender=true;
-  }
+  if (canRender) render(dt);
   const t2=performance.now();
-  if (didRender){
-    const frameCost=t2-t0;
-    if (frameCost>24){
-      slowRenderSamples++;
-      fastRenderSamples=0;
-      if (slowRenderSamples>=20 && renderInterval<30){
-        renderInterval=1000/30;
-        slowRenderSamples=0;
-      }
-    } else if (frameCost<18){
-      fastRenderSamples++;
-      slowRenderSamples=0;
-      if (fastRenderSamples>=180 && renderInterval>17){
-        renderInterval=1000/60;
-        fastRenderSamples=0;
-      }
-    } else {
-      slowRenderSamples=0;
-      fastRenderSamples=0;
-    }
-  }
   perf.frames++;
   perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
   perf.lastStepMs=t1-t0; perf.lastRenderMs=t2-t1;
