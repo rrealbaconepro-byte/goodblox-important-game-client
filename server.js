@@ -57,7 +57,7 @@ function removeRoom(room) {
     clients.delete(player.ws);
     if (player.ws.readyState === WebSocket.OPEN) {
       send(player.ws, { t: 'hostLeft' });
-      player.ws.close(1000, 'Host left');
+      player.ws.close(1000, 'Room empty');
     }
   }
   room.players.clear();
@@ -71,13 +71,24 @@ function leave(ws) {
   const room = player.room;
   room.players.delete(player.id);
 
-  if (player.id === room.hostId) {
-    removeRoom(room);
+  // Empty rooms are removed. A non-empty room survives if its host leaves.
+  if (room.players.size === 0) {
+    rooms.delete(room.id);
     return;
   }
 
-  if (room.players.size === 0) {
-    rooms.delete(room.id);
+  if (player.id === room.hostId) {
+    // Map insertion order elects the oldest remaining connected player.
+    const nextHost = room.players.values().next().value;
+    if (!nextHost) {
+      rooms.delete(room.id);
+      return;
+    }
+    room.hostId = nextHost.id;
+    const players = roster(room);
+    for (const member of room.players.values()) {
+      send(member.ws, { t: 'hostChanged', host: room.hostId, players });
+    }
   } else {
     broadcastRoster(room);
   }
