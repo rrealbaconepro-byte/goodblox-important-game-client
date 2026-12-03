@@ -16,7 +16,7 @@
      - The local relay origins are for development.  When you set
        RBLX_RELAY_URL in js/netconfig.js, add its exact HTTPS and WSS
        origins here and remove the local ones if you do not need them. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-Sk6rLaTnoXueesF4gx7sRm1tk4zM8HkUlKfT/4rlMgk='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, no install, no account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -281,6 +281,8 @@ input{ cursor:text; }
 .netBtn.netPrimary{ font-weight:bold; background:linear-gradient(#8fc3f2,#5c9be0);
                     border-color:#274a68; color:#fff; }
 .netBtn.netQuiet{ background:transparent; }
+/* This build always starts in multiplayer; do not offer the Solo path. */
+#modeSolo{ display:none !important; }
 .sbHead{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
 .sbHead h3{ margin:0; }
 .sbActions{ display:flex; gap:6px; }
@@ -644,6 +646,38 @@ input{ cursor:text; }
       endJoystick();
       endJump();
     }
+  });
+
+  // Always open TabulaRasa in multiplayer. Never invoke the Solo callback.
+  // main.js registers its load handler before this one, so the place registry
+  // and multiplayer button handlers are ready when this runs.
+  window.addEventListener("load", () => {
+    if (!window.__webglAvailable) return;
+    const registry = Array.isArray(window.PLACE_REGISTRY) ? window.PLACE_REGISTRY : [];
+    const normalizePlace = value => String(value).replace(/[\s_-]/g, "").toLowerCase();
+    const place = registry.find(name => normalizePlace(name) === "tabularasa");
+    const placeList = document.getElementById("placeList");
+
+    if (!place) {
+      if (placeList) {
+        placeList.innerHTML = '<div class="pl" style="cursor:default;color:#9b241c">TabulaRasa was not found in places/index.js. Add that place to the registry to continue.</div>';
+      }
+      return;
+    }
+
+    const multiplayer = window.RBLXmultiplayer;
+    const playButton = document.getElementById("modePlay");
+    if (!multiplayer || typeof multiplayer.chooseMode !== "function" || !playButton) {
+      if (placeList) {
+        placeList.innerHTML = '<div class="pl" style="cursor:default;color:#9b241c">Multiplayer could not start. Check that js/multiplayer.js loaded correctly.</div>';
+      }
+      return;
+    }
+
+    // This opens the normal multiplayer mode flow; clicking Play opens the
+    // TabulaRasa server browser. The Solo option is never selected.
+    multiplayer.chooseMode(place, () => {});
+    playButton.click();
   });
 })();
 </script>
