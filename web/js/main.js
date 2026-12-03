@@ -504,6 +504,43 @@ function bindInput(canvas){
     else if (e.button===2) mouse.rightDown=false;
   });
   canvas.addEventListener('contextmenu', e=>e.preventDefault());
+
+  /* Mobile camera: drag with a finger on the right half of the game view.
+   * This is deliberately separate from the left-side movement joystick and
+   * does not change the existing desktop right-mouse-drag controls. */
+  let touchCameraPointer=null;
+  let touchCameraX=0, touchCameraY=0;
+  canvas.style.touchAction='none';
+  canvas.addEventListener('pointerdown', e=>{
+    if (e.pointerType!=='touch' || touchCameraPointer!==null) return;
+    if (e.clientX < window.innerWidth*0.42) return; // left side is for the joystick
+    if (e.target && e.target.closest &&
+        e.target.closest('#mobileControls, #cameraControls, #chat, input, button')) return;
+    touchCameraPointer=e.pointerId;
+    touchCameraX=e.clientX;
+    touchCameraY=e.clientY;
+    try { canvas.setPointerCapture(e.pointerId); } catch(_){}
+    e.preventDefault();
+  }, {passive:false});
+  canvas.addEventListener('pointermove', e=>{
+    if (e.pointerType!=='touch' || e.pointerId!==touchCameraPointer) return;
+    const dx=e.clientX-touchCameraX;
+    const dy=e.clientY-touchCameraY;
+    touchCameraX=e.clientX;
+    touchCameraY=e.clientY;
+    cam.yaw-=dx*0.0052;
+    cam.pitch+=dy*0.0035;
+    cam.pitch=Math.max(-1.25, Math.min(1.25, cam.pitch));
+    e.preventDefault();
+  }, {passive:false});
+  const endTouchCamera=e=>{
+    if (e.pointerId!==touchCameraPointer) return;
+    touchCameraPointer=null;
+  };
+  canvas.addEventListener('pointerup', endTouchCamera);
+  canvas.addEventListener('pointercancel', endTouchCamera);
+  canvas.addEventListener('lostpointercapture', endTouchCamera);
+
   window.addEventListener('mousemove', e=>{
     const dx=e.movementX||0, dy=e.movementY||0;
     mouse.x=e.clientX; mouse.y=e.clientY;
