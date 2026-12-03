@@ -101,7 +101,12 @@ function boot(){
        * RenderDevice.  RBLXg3d is the literal state-layer port; it owns
        * the GL context and consumes the same three.js scene graph.
        * preserveDrawingBuffer lets callers extract pixels. */
-      const opts={ canvas, antialias:true, preserveDrawingBuffer:true,
+      /* Mobile GPUs benefit from avoiding multisample antialiasing. Keep
+       * the desktop setting, but use a lighter context on touch devices. */
+      const touchDevice=('ontouchstart' in window) ||
+        (navigator.maxTouchPoints||0)>0 ||
+        (window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+      const opts={ canvas, antialias:!touchDevice, preserveDrawingBuffer:true,
                    powerPreference:'high-performance' };
       renderer=window.RBLXg3d
         ? new window.RBLXg3d.Renderer(opts)
@@ -132,7 +137,12 @@ function boot(){
       canvas.toBlob(b=>{ if (cb) cb(b); }, type||'image/png', quality);
     } catch(e){ if (cb) cb(null); }
   };
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+  /* Limit expensive high-DPI rendering. On phones/tablets this can cut
+   * the number of pixels sent to the GPU substantially. */
+  const touchDevice=('ontouchstart' in window) ||
+    (navigator.maxTouchPoints||0)>0 ||
+    (window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, touchDevice?1.25:1.5));
   scene=new THREE.Scene();
   camera=new THREE.PerspectiveCamera(70, 1, 0.4, 6000);
   window.__camera=camera;          // world.rayFromCamera fallback
@@ -737,6 +747,13 @@ function bindCameraControls(){
 /* --------------------------- 2007 main loop --------------------------- */
 const STEP=1/60;
 let acc=0;
+/* Adaptive rendering: keep the simulation at its normal fixed-step rate,
+ * but reduce GPU submissions to 30 FPS if rendered frames stay expensive.
+ * Restore 60 FPS only after a sustained period of healthy frame times. */
+let renderInterval=1000/60;
+let lastRenderAt=0;
+let slowRenderSamples=0;
+let fastRenderSamples=0;
 /* scratch vectors: avoid four Vector3 allocations per step/frame (pure GC
  * churn at 60 Hz) */
 const _fdir=new THREE.Vector3(), _rdir=new THREE.Vector3();
@@ -755,8 +772,34 @@ function loop(){
   let n=0;
   while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
   const t1=performance.now();
-  if (canRender) render(dt);
+  let didRender=false;
+  if (canRender && (t1-lastRenderAt)>=renderInterval){
+    render(dt);
+    lastRenderAt=performance.now();
+    didRender=true;
+  }
   const t2=performance.now();
+  if (didRender){
+    const frameCost=t2-t0;
+    if (frameCost>24){
+      slowRenderSamples++;
+      fastRenderSamples=0;
+      if (slowRenderSamples>=20 && renderInterval<30){
+        renderInterval=1000/30;
+        slowRenderSamples=0;
+      }
+    } else if (frameCost<18){
+      fastRenderSamples++;
+      slowRenderSamples=0;
+      if (fastRenderSamples>=180 && renderInterval>17){
+        renderInterval=1000/60;
+        fastRenderSamples=0;
+      }
+    } else {
+      slowRenderSamples=0;
+      fastRenderSamples=0;
+    }
+  }
   perf.frames++;
   perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
   perf.lastStepMs=t1-t0; perf.lastRenderMs=t2-t1;
