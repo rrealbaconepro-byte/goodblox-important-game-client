@@ -16,7 +16,7 @@
      - The local relay origins are for development.  When you set
        RBLX_RELAY_URL in js/netconfig.js, add its exact HTTPS and WSS
        origins here and remove the local ones if you do not need them. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-bMCpjgDsa0yKG9afjDLPwD7Epj9MKhrtKVzHZuh5RNM='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-Sk6rLaTnoXueesF4gx7sRm1tk4zM8HkUlKfT/4rlMgk='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:8788 ws://127.0.0.1:8788 http://localhost:8788 ws://localhost:8788 https://desktop-33lh8ah.tail4210dd.ts.net wss://desktop-33lh8ah.tail4210dd.ts.net; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, no install, no account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -532,33 +532,14 @@ input{ cursor:text; }
   const jump = document.getElementById("mobileJump");
   if (!controls || !pad || !stick || !jump) return;
 
-  // Only display touch controls after the start/login screen has been dismissed.
-  const updateVisibility = () => {
-    const onTouchDevice = window.matchMedia("(pointer: coarse)").matches ||
-      window.matchMedia("(max-width: 800px)").matches;
-    const loginVisible = login && getComputedStyle(login).display !== "none" &&
-      getComputedStyle(login).visibility !== "hidden";
-    controls.style.display = onTouchDevice && !loginVisible ? "block" : "none";
-    if (loginVisible) releaseMovement();
-  };
-  const observer = login ? new MutationObserver(updateVisibility) : null;
-  if (observer) observer.observe(login, {attributes:true,attributeFilter:["style","class","hidden"]});
-  window.addEventListener("resize", updateVisibility);
-  updateVisibility();
-
-  const keyInfo = {
-    w: {key:"w", code:"KeyW", keyCode:87},
-    a: {key:"a", code:"KeyA", keyCode:65},
-    s: {key:"s", code:"KeyS", keyCode:83},
-    d: {key:"d", code:"KeyD", keyCode:68}
-  };
+  // Initialize all input state BEFORE the first visibility update.
   const active = new Set();
   let pointerId = null;
+  let jumping = false;
   const radius = 36;
   const threshold = 11;
 
-  // main.js exposes the real keyboard state as window.RBLXkeys.
-  // Write to that Set directly so the engine's 60 Hz input loop sees touch input.
+  // main.js exposes the same Set consumed by the game's movement loop.
   function gameKeys() {
     return window.RBLXkeys instanceof Set ? window.RBLXkeys : null;
   }
@@ -578,6 +559,26 @@ input{ cursor:text; }
   function resetStick() {
     stick.style.transform = "translate(0px, 0px)";
   }
+
+  function updateVisibility() {
+    const onTouchDevice = window.matchMedia("(pointer: coarse)").matches ||
+      window.matchMedia("(max-width: 800px)").matches ||
+      (navigator.maxTouchPoints || 0) > 0;
+    // Match the game loop's own start-page test exactly.
+    const loginVisible = !!login && login.style.display !== "none";
+    controls.style.display = onTouchDevice && !loginVisible ? "block" : "none";
+    if (loginVisible) {
+      releaseMovement();
+      endJump();
+    }
+  }
+
+  const observer = login ? new MutationObserver(updateVisibility) : null;
+  if (observer) observer.observe(login, {attributes:true, attributeFilter:["style", "class", "hidden"]});
+  window.addEventListener("resize", updateVisibility);
+  window.addEventListener("orientationchange", updateVisibility);
+  updateVisibility();
+
   function moveStick(clientX, clientY) {
     const rect = pad.getBoundingClientRect();
     let dx = clientX - (rect.left + rect.width / 2);
@@ -595,10 +596,10 @@ input{ cursor:text; }
   }
 
   pad.addEventListener("pointerdown", event => {
-    if (pointerId !== null) return;
     event.preventDefault();
+    if (pointerId !== null) return;
     pointerId = event.pointerId;
-    pad.setPointerCapture(pointerId);
+    try { pad.setPointerCapture(pointerId); } catch (_) {}
     moveStick(event.clientX, event.clientY);
   });
   pad.addEventListener("pointermove", event => {
@@ -607,20 +608,15 @@ input{ cursor:text; }
     moveStick(event.clientX, event.clientY);
   });
   function endJoystick(event) {
-    if (event.pointerId !== pointerId) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== pointerId) return;
     pointerId = null;
     releaseMovement();
     resetStick();
   }
   pad.addEventListener("pointerup", endJoystick);
   pad.addEventListener("pointercancel", endJoystick);
-  pad.addEventListener("lostpointercapture", () => {
-    pointerId = null;
-    releaseMovement();
-    resetStick();
-  });
+  pad.addEventListener("lostpointercapture", () => endJoystick());
 
-  let jumping = false;
   function endJump() {
     if (!jumping) return;
     jumping = false;
@@ -631,7 +627,7 @@ input{ cursor:text; }
     event.preventDefault();
     if (jumping) return;
     jumping = true;
-    jump.setPointerCapture(event.pointerId);
+    try { jump.setPointerCapture(event.pointerId); } catch (_) {}
     const keys = gameKeys();
     if (keys) keys.add(" ");
   });
@@ -640,16 +636,12 @@ input{ cursor:text; }
   jump.addEventListener("lostpointercapture", endJump);
 
   window.addEventListener("blur", () => {
-    pointerId = null;
-    releaseMovement();
-    resetStick();
+    endJoystick();
     endJump();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      pointerId = null;
-      releaseMovement();
-      resetStick();
+      endJoystick();
       endJump();
     }
   });
