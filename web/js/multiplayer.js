@@ -351,6 +351,7 @@
         players: cleanPlayers(message.players),
         onMessage: null,
         onRoster: null,
+        onHostChanged: null,
         onClose: null
       };
       state.session.send = function (data) {
@@ -431,7 +432,24 @@
       return;
     }
 
+    if (message.t === 'hostChanged') {
+      if (!state.session) return;
+      var newHost = String(message.host || '').slice(0, 64);
+      if (!newHost) return;
+      state.session.host = newHost;
+      state.session.players = cleanPlayers(message.players);
+      // Change the transport role before NetGame sends anything: promoted
+      // clients must send authoritative state, not commands to the old host.
+      state.mode = newHost === state.session.self ? 'host' : 'join';
+      if (typeof state.session.onHostChanged === 'function') {
+        state.session.onHostChanged(newHost, state.session.players);
+      }
+      return;
+    }
+
     if (message.t === 'hostLeft') {
+      // Compatibility with older relays. New relays promote a remaining player
+      // and send hostChanged instead of closing the room.
       if (state.session) {
         state.leaving = true;
         if (typeof state.session.onClose === 'function') state.session.onClose('hostLeft');
