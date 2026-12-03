@@ -216,6 +216,7 @@
 
       this.session.onMessage = msg => this.onMessage(msg);
       this.session.onRoster = list => this.onRoster(list);
+      this.session.onHostChanged = (hostId, list) => this.onHostChanged(hostId, list);
       this.session.onClose = reason => this.onClose(reason);
       this.applySelfName();
       this.updatePlayersUI();
@@ -372,10 +373,57 @@
 
     onRoster(list) {
       this.players = Array.isArray(list) ? list : [];
+      var host = this.players.find(function (p) { return p && p.host === true; });
+      if (host && host.id) this.hostId = host.id;
       this.selfName = this.nameOf(this.selfId);
       this.applySelfName();
       this.updatePlayersUI();
       this.syncRoster(this.players).catch(() => {});
+    }
+
+    onHostChanged(hostId, list) {
+      if (!this.active || !hostId) return;
+      this.hostId = String(hostId);
+      if (Array.isArray(list)) this.players = list;
+      var becomingHost = this.hostId === this.selfId;
+
+      if (becomingHost && this.mode !== 'host') {
+        this.mode = 'host';
+        this.inputAcc = 0;
+        this.snapAcc = 0;
+        this.partAcc = 0;
+        // A joining client already has rendered remote avatars from snapshots.
+        // Give those avatars server-side Humanoids so this browser can simulate
+        // their movement after promotion.
+        for (var rec of this.remotes.values()) {
+          if (rec.character && !rec.humanoid) {
+            rec.humanoid = new window.RBLXphysics.Humanoid(
+              rec.character, this.world, { remote: true }
+            );
+            rec.humanoid.onGround = !!rec.onGround;
+          }
+          if (rec.character && window.RBLXenv && window.RBLXenv.addNetPlayer) {
+            var np = window.RBLXenv.addNetPlayer(rec.id, rec.name, rec.character);
+            if (np && np.teamColor != null) rec.teamColor = np.teamColor;
+          }
+        }
+        this.syncRoster(this.players).then(() => {
+          if (this.active && this.mode === 'host') this.sendSnapshot();
+        }).catch(() => {});
+        if (this.ui && this.ui.notify) {
+          this.ui.notify('The previous host left. You are now hosting this room.');
+        }
+      } else if (!becomingHost && this.mode === 'host') {
+        this.mode = 'client';
+        for (var remote of this.remotes.values()) {
+          remote.humanoid = null;
+          if (window.RBLXenv && window.RBLXenv.removeNetPlayer) {
+            window.RBLXenv.removeNetPlayer(remote.id);
+          }
+        }
+      }
+
+      this.updatePlayersUI();
     }
 
     spawnPos() {
@@ -1277,6 +1325,7 @@
       this.active = false;
       this.session.onMessage = null;
       this.session.onRoster = null;
+      this.session.onHostChanged = null;
       this.session.onClose = null;
       for (var id of Array.from(this.remotes.keys())) this.removeRemote(id);
     }
