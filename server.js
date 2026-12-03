@@ -1,29 +1,14 @@
 'use strict';
 
 /*
- * Goodblox Render server: static web hosting + multiplayer relay.
- *
- * Install: npm install
- * Start:   npm start
- *
- * HTTP:
- *   GET /health
- *   GET /rooms?place=TabulaRasa
- *
- * WebSocket:
- *   /play       (current Goodblox client URL)
- *   /multiplayer (legacy compatibility)
- *
- * This relay supports the JSON message family used by the companion relay:
- * join, move, chat, leave. If your current multiplayer.js uses a different
- * packet schema, its client packet handlers must be matched before live play
- * replication will work.
+ * Goodblox web server + relay matching web/js/multiplayer.js.
+ * Render: Build command "npm install", Start command "npm start".
  */
 
 const express = require('express');
 const http = require('node:http');
-const crypto = require('node:crypto');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const app = express();
@@ -31,16 +16,14 @@ const server = http.createServer(app);
 const PORT = Number(process.env.PORT) || 3000;
 const WEB_DIR = path.join(__dirname, 'web');
 
-const ROOM_CAPACITY = 90;
-const MAX_NAME = 24;
+const ROOM_CAPACITY = 16; // The current multiplayer.js UI clamps rooms to 16.
+const MAX_PAYLOAD = 64 * 1024;
+const MAX_NAME = 40;
 const MAX_PLACE = 80;
-const MAX_CHAT = 240;
-const MAX_PAYLOAD = 16 * 1024;
-const MOVE_INTERVAL_MS = 33;
+const MAX_ROOMS = 500;
 
-const rooms = new Map();       // roomId -> room
-const clients = new Map();     // ws -> client
-let nextRoomNumber = 1;
+const rooms = new Map();       // room id -> room
+const clients = new Map();     // ws -> player
 
 function clean(value, max) {
   return String(value == null ? '' : value)
@@ -49,200 +32,220 @@ function clean(value, max) {
     .slice(0, max);
 }
 
-function safeState(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { x, y, z } = input;
-  if (![x, y, z].every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e6)) return null;
-  const state = { x, y, z };
-  for (const key of ['yaw', 'pitch', 'health']) {
-    const v = input[key];
-    if (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e6) state[key] = v;
-  }
-  if (typeof input.animation === 'string') state.animation = clean(input.animation, 20);
-  return state;
-}
-
 function send(ws, data) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
 }
 
-function broadcast(room, data, exceptId) {
-  const payload = JSON.stringify(data);
+function roster(room) {
+  return Array.from(room.players.values(), player => ({
+    id: player.id,
+    name: player.name,
+    host: player.id === room.hostId
+  }));
+}
+
+function broadcastRoster(room) {
+  const message = { t: 'roster', players: roster(room) };
+  for (const player of room.players.values()) send(player.ws, message);
+}
+
+function removeRoom(room) {
+  rooms.delete(room.id);
   for (const player of room.players.values()) {
-    if (player.id !== exceptId && player.ws.readyState === WebSocket.OPEN) {
-      player.ws.send(payload);
+    clients.delete(player.ws);
+    if (player.ws.readyState === WebSocket.OPEN) {
+      send(player.ws, { t: 'hostLeft' });
+      player.ws.close(1000, 'Host left');
     }
   }
-}
-
-function allocateRoom(place) {
-  // Reuse a non-full room for this place; otherwise create a new room.
-  let room = null;
-  for (const candidate of rooms.values()) {
-    if (candidate.place === place && candidate.players.size < ROOM_CAPACITY) {
-      if (!room || candidate.players.size < room.players.size) room = candidate;
-    }
-  }
-  if (room) return room;
-
-  const id = String(nextRoomNumber++).padStart(4, '0');
-  room = { id, place, players: new Map(), createdAt: Date.now() };
-  rooms.set(id, room);
-  return room;
+  room.players.clear();
 }
 
 function leave(ws) {
-  const client = clients.get(ws);
-  if (!client) return;
-  clients.delete(ws);
-  const { room, id } = client;
-  room.players.delete(id);
-  broadcast(room, { type: 'player_left', playerId: id });
-  if (room.players.size === 0) rooms.delete(room.id);
-}
+  const player = clients.get(ws);
+  if (!player) return;
 
-function join(ws, msg) {
-  if (clients.has(ws)) return;
-  const place = clean(msg.place || msg.placeName, MAX_PLACE);
-  if (!place) {
-    send(ws, { type: 'error', code: 'INVALID_PLACE', message: 'A place name is required.' });
+  clients.delete(ws);
+  const room = player.room;
+  room.players.delete(player.id);
+
+  if (player.id === room.hostId) {
+    removeRoom(room);
     return;
   }
 
-  let room = null;
-  const requestedRoom = clean(msg.roomId || msg.room || '', 32);
-  if (requestedRoom) {
-    const candidate = rooms.get(requestedRoom);
-    if (candidate && candidate.place === place && candidate.players.size < ROOM_CAPACITY) room = candidate;
+  if (room.players.size === 0) {
+    rooms.delete(room.id);
+  } else {
+    broadcastRoster(room);
   }
-  if (!room) room = allocateRoom(place);
+}
 
-  const id = crypto.randomUUID();
-  const player = {
-    id,
-    name: clean(msg.name || msg.playerName || 'Player', MAX_NAME) || 'Player',
-    ws,
-    state: { x: 0, y: 10, z: 0, yaw: 0, pitch: 0 },
-    lastMoveAt: 0
+function fail(ws, code, message) {
+  send(ws, { t: 'error', code, message });
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.close(1008, code);
+  }
+}
+
+function createRoom(ws, params) {
+  const place = clean(params.get('place'), MAX_PLACE);
+  const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
+
+  if (!place) return fail(ws, 'INVALID_PLACE', 'A place name is required.');
+  if (rooms.size >= MAX_ROOMS) return fail(ws, 'SERVER_FULL', 'The room directory is full.');
+
+  const room = {
+    id: crypto.randomUUID(),
+    place,
+    hostId: crypto.randomUUID(),
+    players: new Map(),
+    createdAt: Date.now()
   };
 
-  const existing = Array.from(room.players.values(), p => ({
-    id: p.id, name: p.name, state: p.state
-  }));
+  const player = { id: room.hostId, name, ws, room };
+  room.players.set(player.id, player);
+  rooms.set(room.id, room);
+  clients.set(ws, player);
 
-  room.players.set(id, player);
-  clients.set(ws, { id, room });
-
-  const welcome = {
-    type: 'welcome',
-    playerId: id,
-    roomId: room.id,
-    place: room.place,
-    capacity: ROOM_CAPACITY,
-    playerCount: room.players.size,
-    players: existing
-  };
-  send(ws, welcome);
-  // Alias fields help clients that refer to a session object.
   send(ws, {
-    type: 'session',
-    session: { roomId: room.id, place: room.place, playerId: id, capacity: ROOM_CAPACITY },
-    roomId: room.id,
-    playerId: id
+    t: 'welcome',
+    room: room.id,
+    self: player.id,
+    host: room.hostId,
+    place: room.place,
+    max: ROOM_CAPACITY,
+    players: roster(room)
   });
-  broadcast(room, {
-    type: 'player_joined',
-    player: { id, name: player.name, state: player.state }
-  }, id);
+}
+
+function joinRoom(ws, params) {
+  const place = clean(params.get('place'), MAX_PLACE);
+  const roomId = clean(params.get('room'), 64);
+  const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
+
+  if (!place || !roomId) return fail(ws, 'INVALID_REQUEST', 'Place and room are required.');
+
+  const room = rooms.get(roomId);
+  if (!room || room.place !== place) {
+    return fail(ws, 'ROOM_NOT_FOUND', 'That room no longer exists. Refresh the room list.');
+  }
+  if (room.players.size >= ROOM_CAPACITY) {
+    return fail(ws, 'ROOM_FULL', 'That room is full.');
+  }
+
+  const player = { id: crypto.randomUUID(), name, ws, room };
+  room.players.set(player.id, player);
+  clients.set(ws, player);
+
+  send(ws, {
+    t: 'welcome',
+    room: room.id,
+    self: player.id,
+    host: room.hostId,
+    place: room.place,
+    max: ROOM_CAPACITY,
+    players: roster(room)
+  });
+  broadcastRoster(room);
 }
 
 function handlePacket(ws, raw) {
-  let msg;
+  let message;
   try {
-    msg = JSON.parse(String(raw));
+    message = JSON.parse(String(raw));
   } catch {
-    send(ws, { type: 'error', code: 'BAD_JSON', message: 'Invalid JSON packet.' });
-    return;
+    return fail(ws, 'BAD_JSON', 'Invalid message.');
   }
-  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return;
 
-  const type = String(msg.type || msg.action || '').toLowerCase();
-  if (type === 'join' || type === 'host' || type === 'create' || type === 'connect') {
-    join(ws, msg);
-    return;
-  }
-
-  const client = clients.get(ws);
-  if (!client) {
-    send(ws, { type: 'error', code: 'NOT_JOINED', message: 'Join a room first.' });
-    return;
-  }
-  const { room, id } = client;
-  const player = room.players.get(id);
+  const player = clients.get(ws);
   if (!player) return;
 
-  if (type === 'move' || type === 'state' || type === 'snapshot') {
-    const state = safeState(msg.state || msg);
-    if (!state) return;
-    const now = Date.now();
-    if (now - player.lastMoveAt < MOVE_INTERVAL_MS) return;
-    player.lastMoveAt = now;
-    player.state = state;
-    broadcast(room, { type: 'player_moved', playerId: id, state }, id);
-    return;
-  }
+  const room = player.room;
 
-  if (type === 'chat') {
-    const text = clean(msg.text || msg.message || '', MAX_CHAT);
-    if (!text) return;
-    broadcast(room, {
-      type: 'chat',
-      playerId: id,
-      name: player.name,
-      text,
-      at: Date.now()
+  // Joiners send commands to the host. The relay never interprets gameplay data.
+  if (message.t === 'cmd') {
+    if (player.id === room.hostId) return;
+    const host = room.players.get(room.hostId);
+    if (host) send(host.ws, {
+      t: 'cmd',
+      from: player.id,
+      d: message.d
     });
     return;
   }
 
-  if (type === 'leave' || type === 'disconnect') {
+  // The host sends authoritative state to all clients or selected client IDs.
+  if (message.t === 'state') {
+    if (player.id !== room.hostId) return;
+
+    const data = { t: 'state', d: message.d };
+    if (message.to === 'all' || message.to == null) {
+      for (const other of room.players.values()) {
+        if (other.id !== room.hostId) send(other.ws, data);
+      }
+      return;
+    }
+
+    const targets = Array.isArray(message.to) ? message.to : [message.to];
+    for (const id of targets.slice(0, ROOM_CAPACITY)) {
+      const target = room.players.get(String(id));
+      if (target && target.id !== room.hostId) send(target.ws, data);
+    }
+    return;
+  }
+
+  if (message.t === 'leave') {
     leave(ws);
-    send(ws, { type: 'left' });
+    return;
+  }
+
+  if (message.t === 'ping') {
+    send(ws, { t: 'pong' });
   }
 }
 
 app.disable('x-powered-by');
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'goodblox-multiplayer', rooms: rooms.size, players: clients.size });
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    service: 'goodblox-multiplayer',
+    rooms: rooms.size,
+    players: clients.size
+  });
 });
 
 app.get('/rooms', (req, res) => {
   const place = clean(req.query.place || '', MAX_PLACE);
-  const list = Array.from(rooms.values())
-    .filter(room => !place || room.place.toLowerCase() === place.toLowerCase())
-    .map(room => ({
+  const list = [];
+
+  for (const room of rooms.values()) {
+    if (room.place !== place || !room.players.has(room.hostId)) continue;
+    list.push({
       id: room.id,
-      roomId: room.id,
       place: room.place,
       players: room.players.size,
-      playerCount: room.players.size,
-      capacity: ROOM_CAPACITY,
-      createdAt: room.createdAt
-    }));
+      max: ROOM_CAPACITY,
+      hostName: room.players.get(room.hostId).name
+    });
+  }
+
   res.set('Cache-Control', 'no-store');
-  res.json({ rooms: list, servers: list });
+  res.json({ v: 1, rooms: list });
 });
 
-// Serve the existing client from /web while keeping the root health endpoint.
 app.use('/web', express.static(WEB_DIR, {
   index: ['index.html'],
   fallthrough: true,
   etag: true,
   maxAge: '1h'
 }));
-app.get('/', (_req, res) => {
-  res.redirect('/web/');
-});
+
+app.get('/', (_req, res) => res.redirect('/web/'));
 
 const wss = new WebSocketServer({
   noServer: true,
@@ -251,25 +254,35 @@ const wss = new WebSocketServer({
 });
 
 server.on('upgrade', (req, socket, head) => {
-  let pathname;
+  let url;
   try {
-    pathname = new URL(req.url, 'http://localhost').pathname;
+    url = new URL(req.url, 'http://localhost');
   } catch {
     socket.destroy();
     return;
   }
-  if (pathname !== '/play' && pathname !== '/multiplayer') {
+
+  if (url.pathname !== '/play' || url.searchParams.get('v') !== '1') {
     socket.destroy();
     return;
   }
+
   wss.handleUpgrade(req, socket, head, ws => {
-    wss.emit('connection', ws, req);
+    wss.emit('connection', ws, url);
   });
 });
 
-wss.on('connection', ws => {
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+wss.on('connection', (ws, url) => {
+  const mode = url.searchParams.get('mode');
+  if (mode === 'host') {
+    createRoom(ws, url.searchParams);
+  } else if (mode === 'join') {
+    joinRoom(ws, url.searchParams);
+  } else {
+    fail(ws, 'INVALID_MODE', 'Use host or join mode.');
+    return;
+  }
+
   ws.on('message', raw => handlePacket(ws, raw));
   ws.on('close', () => leave(ws));
   ws.on('error', () => leave(ws));
@@ -277,6 +290,7 @@ wss.on('connection', ws => {
 
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
     if (ws.isAlive === false) {
       leave(ws);
       ws.terminate();
@@ -288,10 +302,15 @@ const heartbeat = setInterval(() => {
 }, 30000);
 heartbeat.unref();
 
+wss.on('connection', ws => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Goodblox server listening on ${PORT}`);
-  console.log(`Static client: ${WEB_DIR}`);
-  console.log('Multiplayer endpoints: GET /rooms, WS /play');
+  console.log(`Serving client from ${WEB_DIR} at /web/`);
+  console.log('Relay: GET /rooms?place=... and WSS /play?v=1&mode=host|join');
 });
 
 function shutdown() {
