@@ -157,6 +157,40 @@
     constructor(opts) {
       this.mode = opts.mode;                 // 'host' | 'client'
       this.session = opts.session;
+      /* GoodBlox SERVER AI: an internal system entity, never a network peer.
+       * It exists only in the authoritative host instance and is deliberately
+       * kept out of the player roster, chat, UI and player limits. Phase 1
+       * records aggregate control observations; it does not move characters. */
+      this.systemServer = this.mode === 'host' ? {
+        id: 'SYSTEM_SERVER',
+        kind: 'system',
+        visible: false,
+        listed: false,
+        chatEnabled: false,
+        countsAsPlayer: false,
+        observations: { samples: 0, moveX: 0, moveZ: 0, jump: 0, climb: 0 },
+        observe: function (input) {
+          if (!input) return;
+          var dir = input.moveDir;
+          var x = dir && Number.isFinite(dir.x) ? Math.max(-1, Math.min(1, dir.x)) : 0;
+          var z = dir && Number.isFinite(dir.z) ? Math.max(-1, Math.min(1, dir.z)) : 0;
+          this.observations.samples++;
+          this.observations.moveX += x;
+          this.observations.moveZ += z;
+          if (input.jump === true) this.observations.jump++;
+          if (input.climbAxis) this.observations.climb++;
+        },
+        summary: function () {
+          var n = this.observations.samples || 1;
+          return {
+            samples: this.observations.samples,
+            averageMoveX: this.observations.moveX / n,
+            averageMoveZ: this.observations.moveZ / n,
+            jumpRate: this.observations.jump / n,
+            climbRate: this.observations.climb / n
+          };
+        }
+      } : null;
       this.scene = opts.scene;
       this.world = opts.world;
       this.ui = opts.ui;
@@ -678,6 +712,7 @@
           rec.input.climbAxis = clampNum(rawClimb, -1, 1, 0);
           rec.inputSeq = rawSeq;
           rec.lastAcceptedInputSeq = rawSeq;
+          if (this.systemServer) this.systemServer.observe(rec.input);
           rec.ackNew = true;
           rec.lastInput = performance.now();
         } else if (d.k === 'c') {
@@ -853,6 +888,9 @@
       if (this.controller) this.controller = controller || this.controller;
 
       if (this.mode === 'host') {
+        /* Observe the host's own controls too. The system entity observes
+         * inputs only; the existing host physics remains the sole simulator. */
+        if (this.systemServer) this.systemServer.observe(this.input);
         var now = performance.now();
         if (this.character && !this.character.alive) {
           if (!this.localRespawnAt) this.localRespawnAt = now + RESPAWN_MS;
