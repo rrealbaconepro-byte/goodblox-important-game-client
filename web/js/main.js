@@ -779,7 +779,9 @@ function step(dt){
     const cy=Math.cos(cam.yaw), sy=Math.sin(cam.yaw);
     input.moveDir.copy(_fdir.set(-sy, 0, -cy)).multiplyScalar(fwd)
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
-    controller.step(dt, input);
+    /* In multiplayer join mode, the host owns Humanoid physics. Do not
+     * run a second local solver that can fight the host snapshots. */
+    if (netMode !== 'client') controller.step(dt, input);
     character.step(dt, input);
   }
   t2=performance.now(); perf.charMs+=t2-t; t=t2;
