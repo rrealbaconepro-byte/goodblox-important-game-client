@@ -573,6 +573,7 @@
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
             inputSeq: 0,
+            lastAcceptedInputSeq: 0,
             ack: null,
             ackNew: false,
             carryLook: null,
@@ -657,17 +658,27 @@
         if (d.k === 'i') {
           var rec = this.remotes.get(msg.from);
           if (!rec) return;
-          rec.input.moveDir.set(
-            clampNum(d.x, -1, 1, 0), 0, clampNum(d.z, -1, 1, 0)
-          );
+          /* INPUT-ONLY CONTROL CONTRACT:
+           * A joiner may request directions and jump/climb only. The host
+           * never accepts client positions, rotations, or velocities.
+           * Reject malformed and replayed/out-of-order input packets. */
+          var rawSeq = Number(d.s);
+          var rawX = Number(d.x);
+          var rawZ = Number(d.z);
+          var rawClimb = d.c == null ? 0 : Number(d.c);
+          if (!Number.isSafeInteger(rawSeq) || rawSeq <= rec.lastAcceptedInputSeq ||
+              !Number.isFinite(rawX) || !Number.isFinite(rawZ) ||
+              !Number.isFinite(rawClimb)) return;
+
+          var moveX = clampNum(rawX, -1, 1, 0);
+          var moveZ = clampNum(rawZ, -1, 1, 0);
+          rec.input.moveDir.set(moveX, 0, moveZ);
           if (rec.input.moveDir.lengthSq() > 1) rec.input.moveDir.normalize();
           rec.input.jump = d.j === true;
-          rec.input.climbAxis = clampNum(d.c, -1, 1, 0);
-          var seq = Math.floor(Number(d.s));
-          if (Number.isFinite(seq) && seq >= 0) {
-            rec.inputSeq = seq;
-            rec.ackNew = true;
-          }
+          rec.input.climbAxis = clampNum(rawClimb, -1, 1, 0);
+          rec.inputSeq = rawSeq;
+          rec.lastAcceptedInputSeq = rawSeq;
+          rec.ackNew = true;
           rec.lastInput = performance.now();
         } else if (d.k === 'c') {
           this.hostChat(msg.from, d.text, !!d.safe);
@@ -1223,6 +1234,7 @@
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
             inputSeq: 0,
+            lastAcceptedInputSeq: 0,
             ack: null,
             ackNew: false,
             carryLook: null,
