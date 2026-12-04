@@ -174,6 +174,11 @@
       this.snapAcc = 0;
       this.tick = 0;
       this.selfSynced = false;
+      /* Host-authoritative state for the local joining player. */
+      this.selfTarget = new THREE.Vector3();
+      this.selfTargetYaw = 0;
+      this.selfTargetVelocity = new THREE.Vector3();
+      this.selfHasTarget = false;
       this.localRespawnAt = 0;
       this.partAcc = 0;
       this.fx = [];
@@ -527,6 +532,8 @@
       this.character.respawn();
       this.character.onGround = false;
       this.resetController(this.controller);
+      this.selfHasTarget = false;
+      this.selfSynced = false;
       this.localRespawnAt = 0;
       this.sendSnapshot();
     }
@@ -573,7 +580,6 @@
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
             inputSeq: 0,
-            lastAcceptedInputSeq: 0,
             ack: null,
             ackNew: false,
             carryLook: null,
@@ -658,27 +664,17 @@
         if (d.k === 'i') {
           var rec = this.remotes.get(msg.from);
           if (!rec) return;
-          /* INPUT-ONLY CONTROL CONTRACT:
-           * A joiner may request directions and jump/climb only. The host
-           * never accepts client positions, rotations, or velocities.
-           * Reject malformed and replayed/out-of-order input packets. */
-          var rawSeq = Number(d.s);
-          var rawX = Number(d.x);
-          var rawZ = Number(d.z);
-          var rawClimb = d.c == null ? 0 : Number(d.c);
-          if (!Number.isSafeInteger(rawSeq) || rawSeq <= rec.lastAcceptedInputSeq ||
-              !Number.isFinite(rawX) || !Number.isFinite(rawZ) ||
-              !Number.isFinite(rawClimb)) return;
-
-          var moveX = clampNum(rawX, -1, 1, 0);
-          var moveZ = clampNum(rawZ, -1, 1, 0);
-          rec.input.moveDir.set(moveX, 0, moveZ);
+          rec.input.moveDir.set(
+            clampNum(d.x, -1, 1, 0), 0, clampNum(d.z, -1, 1, 0)
+          );
           if (rec.input.moveDir.lengthSq() > 1) rec.input.moveDir.normalize();
           rec.input.jump = d.j === true;
-          rec.input.climbAxis = clampNum(rawClimb, -1, 1, 0);
-          rec.inputSeq = rawSeq;
-          rec.lastAcceptedInputSeq = rawSeq;
-          rec.ackNew = true;
+          rec.input.climbAxis = clampNum(d.c, -1, 1, 0);
+          var seq = Math.floor(Number(d.s));
+          if (Number.isFinite(seq) && seq >= 0) {
+            rec.inputSeq = seq;
+            rec.ackNew = true;
+          }
           rec.lastInput = performance.now();
         } else if (d.k === 'c') {
           this.hostChat(msg.from, d.text, !!d.safe);
@@ -926,6 +922,28 @@
         this.inputAcc = 0;
         this.sendInput();
       }
+      /* The joining player's body is rendered from host snapshots only.
+       * Snap once on initial spawn, then ease toward each authoritative
+       * update. Large corrections (respawn/teleport) snap to avoid long
+       * rubber-banding. */
+      if (this.character && this.selfHasTarget) {
+        var selfPos = this.character.group.position;
+        var sx = this.selfTarget.x - selfPos.x;
+        var sy = this.selfTarget.y - selfPos.y;
+        var sz = this.selfTarget.z - selfPos.z;
+        var selfDist = Math.hypot(sx, sy, sz);
+        if (!this.selfSynced || selfDist > 18) {
+          selfPos.copy(this.selfTarget);
+          this.selfSynced = true;
+        } else {
+          var selfBlend = 1 - Math.exp(-18 * Math.max(0, Math.min(dt, 0.1)));
+          selfPos.lerp(this.selfTarget, selfBlend);
+        }
+        var selfYawDelta = this.selfTargetYaw - this.character.group.rotation.y;
+        selfYawDelta = ((selfYawDelta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+        this.character.group.rotation.y += selfYawDelta * (1 - Math.exp(-18 * Math.max(0, Math.min(dt, 0.1))));
+        if (this.character.velocity) this.character.velocity.copy(this.selfTargetVelocity);
+      }
       if (this.selectedTool && this.mouse && this.world){
         this.toolAcc += dt;
         var edge = !!this.mouse.leftPressed;
@@ -1164,51 +1182,37 @@
 
         if (e.i === this.selfId) {
           if (!this.character) continue;
-          var wasAlive = this.character.alive;
-          var p = this.character.group.position;
-
-          /* Joiners do not run a second copy of the Humanoid solver.
-           * The host is the only physics authority; each snapshot directly
-           * supplies the local character transform and velocity. This avoids
-           * client gravity/collision prediction fighting the host and causing
-           * the local avatar to launch, sink, or oscillate. */
           if (e.a === 0) {
             this.character.alive = false;
           } else {
-            if (!wasAlive) {
-              this.character.respawn();
-              this.resetController(this.controller);
-              this.inputHist = [];
-              this.lastAck = 0;
-            }
-            p.set(x, y, z);
-            this.character.group.rotation.y = yaw;
+            if (!this.character.alive) this.character.respawn();
+            this.selfTarget.set(x, y, z);
+            this.selfTargetYaw = yaw;
             if (Array.isArray(e.v) && e.v.length >= 3) {
-              this.character.velocity.set(
+              this.selfTargetVelocity.set(
                 clampNum(e.v[0], -1000, 1000, 0),
                 clampNum(e.v[1], -1000, 1000, 0),
                 clampNum(e.v[2], -1000, 1000, 0)
               );
             } else {
-              this.character.velocity.set(0, 0, 0);
+              this.selfTargetVelocity.set(0, 0, 0);
             }
-            var grounded = !!e.g;
-            this.character.onGround = grounded;
-            if (this.controller) {
-              this.controller.onGround = grounded;
-              if (grounded) {
-                this.controller.jumping = false;
-                this.controller.jumpTime = 0;
-              }
+            this.selfHasTarget = true;
+            if (!this.selfSynced) {
+              this.character.group.position.copy(this.selfTarget);
+              this.character.group.rotation.y = yaw;
+              this.character.velocity.copy(this.selfTargetVelocity);
+              this.selfSynced = true;
             }
-            this.selfSynced = true;
+            this.character.onGround = !!e.g;
+            if (this.controller) this.controller.onGround = !!e.g;
           }
-          var h = Number(e.h);
-          if (isFinite(h)) this.character.health = Math.max(0, Math.min(200, h));
-          var sc = Math.max(0, Math.min(4096, Number(e.c) || 0));
-          if (sc !== this.selfColorId) {
-            this.selfColorId = sc;
-            if (this.character.setTagColor) this.character.setTagColor(this.teamCSS(sc));
+          var localHealth = Number(e.h);
+          if (isFinite(localHealth)) this.character.health = Math.max(0, Math.min(200, localHealth));
+          var localColor = Math.max(0, Math.min(4096, Number(e.c) || 0));
+          if (localColor !== this.selfColorId) {
+            this.selfColorId = localColor;
+            if (this.character.setTagColor) this.character.setTagColor(this.teamCSS(localColor));
             this.updatePlayersUI();
           }
           continue;
@@ -1234,7 +1238,6 @@
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
             inputSeq: 0,
-            lastAcceptedInputSeq: 0,
             ack: null,
             ackNew: false,
             carryLook: null,
