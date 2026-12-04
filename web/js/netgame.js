@@ -1155,79 +1155,43 @@
           if (!this.character) continue;
           var wasAlive = this.character.alive;
           var p = this.character.group.position;
-          var err = Math.hypot(p.x - x, p.y - y, p.z - z);
-          var ack = Math.floor(Number(e.k));
-          var ackOK = Number.isFinite(ack) && ack > 0;
+
+          /* Joiners do not run a second copy of the Humanoid solver.
+           * The host is the only physics authority; each snapshot directly
+           * supplies the local character transform and velocity. This avoids
+           * client gravity/collision prediction fighting the host and causing
+           * the local avatar to launch, sink, or oscillate. */
           if (e.a === 0) {
             this.character.alive = false;
-          } else if (!wasAlive) {
-            this.character.respawn();
-            this.character.group.position.set(x, y, z);
-            this.character.velocity.set(0, 0, 0);
-            this.character.onGround = false;
-            this.resetController(this.controller);
-            this.selfSynced = true;
-            this.inputHist = [];
-            this.lastAck = 0;
-          }
-          if (!this.selfSynced) {
-            p.set(x, y, z);
-            this.selfSynced = true;
-            this.inputHist = [];
-            if (ackOK) this.lastAck = ack;
-          } else if (e.a !== 0) {
-            /* Reconcile against the host's state at the last input it
-             * processed, not its current state: the current host position
-             * trails the local predictor by the network latency, and using
-             * it was what snapped the player back mid-run/mid-jump. */
-            if (ackOK && ack > this.lastAck) {
-              var hist = null;
-              for (var hi = 0; hi < this.inputHist.length; hi++) {
-                if (this.inputHist[hi].s === ack) { hist = this.inputHist[hi]; break; }
-              }
-              if (hist && Array.isArray(e.kp) && e.kp.length >= 3) {
-                var kx = Number(e.kp[0]), ky = Number(e.kp[1]), kz = Number(e.kp[2]);
-                if (isFinite(kx) && isFinite(ky) && isFinite(kz)) {
-                  var dx = kx - hist.x, dy = ky - hist.y, dz = kz - hist.z;
-                  var ae = Math.hypot(dx, dy, dz);
-                  if (ae > 0.5) {
-                    /* Cap one correction so a real desync (collision,
-                     * explosion) catches up over a few snapshots instead of
-                     * teleporting. */
-                    var sc = ae > 4 ? 4 / ae : 1;
-                    p.x += dx * sc;
-                    p.y += dy * sc;
-                    p.z += dz * sc;
-                  }
-                }
-              }
-              this.lastAck = ack;
-              this.inputHist = this.inputHist.filter(function (h) { return h.s > ack; });
+          } else {
+            if (!wasAlive) {
+              this.character.respawn();
+              this.resetController(this.controller);
+              this.inputHist = [];
+              this.lastAck = 0;
             }
-            /* Last-resort guard against a host/client state mismatch too
-             * large for the ack correction (or an older host with no ack). */
-            if (err > 20 || Math.abs(p.y - y) > 12) p.set(x, y, z);
+            p.set(x, y, z);
+            this.character.group.rotation.y = yaw;
+            if (Array.isArray(e.v) && e.v.length >= 3) {
+              this.character.velocity.set(
+                clampNum(e.v[0], -1000, 1000, 0),
+                clampNum(e.v[1], -1000, 1000, 0),
+                clampNum(e.v[2], -1000, 1000, 0)
+              );
+            } else {
+              this.character.velocity.set(0, 0, 0);
+            }
+            var grounded = !!e.g;
+            this.character.onGround = grounded;
+            if (this.controller) {
+              this.controller.onGround = grounded;
+              if (grounded) {
+                this.controller.jumping = false;
+                this.controller.jumpTime = 0;
+              }
+            }
+            this.selfSynced = true;
           }
-          this.selfSynced = true;
-          /* A host-side impulse (jumppad, explosion, beacon throw) must
-           * reach the local predictor: adopt the host velocity only when
-           * it differs by more than normal walk/jump drift. */
-          if (Array.isArray(e.v) && e.v.length >= 3 && this.character.velocity) {
-            var hvx = clampNum(e.v[0], -1000, 1000, 0);
-            var hvy = clampNum(e.v[1], -1000, 1000, 0);
-            var hvz = clampNum(e.v[2], -1000, 1000, 0);
-            var cv = this.character.velocity;
-            if (Math.abs(hvy - cv.y) > 8 || Math.abs(hvx - cv.x) > 8 || Math.abs(hvz - cv.z) > 8)
-              cv.set(hvx, hvy, hvz);
-          }
-          /* The host is authoritative for grounded state too. Keep the
-           * local Humanoid's internal flag in step with the snapshot;
-           * otherwise the client can keep applying air-control/jump logic
-           * after the host has landed it (or keep treating it as grounded
-           * after the host has launched it). */
-          var hostGrounded = !!e.g;
-          if (this.controller) this.controller.onGround = hostGrounded;
-          this.character.onGround = hostGrounded;
           var h = Number(e.h);
           if (isFinite(h)) this.character.health = Math.max(0, Math.min(200, h));
           var sc = Math.max(0, Math.min(4096, Number(e.c) || 0));
