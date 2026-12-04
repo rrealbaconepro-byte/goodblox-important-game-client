@@ -1220,6 +1220,14 @@
             if (Math.abs(hvy - cv.y) > 8 || Math.abs(hvx - cv.x) > 8 || Math.abs(hvz - cv.z) > 8)
               cv.set(hvx, hvy, hvz);
           }
+          /* The host is authoritative for grounded state too. Keep the
+           * local Humanoid's internal flag in step with the snapshot;
+           * otherwise the client can keep applying air-control/jump logic
+           * after the host has landed it (or keep treating it as grounded
+           * after the host has launched it). */
+          var hostGrounded = !!e.g;
+          if (this.controller) this.controller.onGround = hostGrounded;
+          this.character.onGround = hostGrounded;
           var h = Number(e.h);
           if (isFinite(h)) this.character.health = Math.max(0, Math.min(200, h));
           var sc = Math.max(0, Math.min(4096, Number(e.c) || 0));
