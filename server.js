@@ -266,14 +266,149 @@ function handlePacket(ws, raw) {
 }
 
 app.disable('x-powered-by');
+app.use(express.json({ limit: '32kb' }));
+
+// Shared GoodBlox account session. On production subdomains the cookie is
+// scoped to .goodblox.xyz.ci so sibling GoodBlox services can verify it too.
+const GB_SESSION_COOKIE = 'gb_session';
+const GB_SESSION_MS = 14 * 24 * 60 * 60 * 1000; // Firebase session cookies max out at 14 days.
+const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyASVTQnqzLceSVjwJcJn6Qb7xglcTMf9v4';
+const loginAttemptsByIp = new Map();
+const loginAttemptsByName = new Map();
+function recordLoginAttempt(map, key, maximum) {
+  const now = Date.now();
+  const recent = (map.get(key) || []).filter(time => now - time < 15 * 60 * 1000);
+  if (recent.length >= maximum) { map.set(key, recent); return false; }
+  recent.push(now); map.set(key, recent); return true;
+}
+function readCookie(req, name) {
+  const raw = String(req.headers.cookie || '');
+  for (const part of raw.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return '';
+}
+function sanitizeAvatar(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const colors = {};
+  for (const key of ['head', 'torso', 'arms', 'legs']) {
+    const n = Number(value.colors && value.colors[key]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    colors[key] = n;
+  }
+  const asset = input => {
+    if (input == null || input === '') return null;
+    const v = String(input);
+    return v.length <= 180 && /^content\/[A-Za-z0-9_./-]+$/.test(v) && !v.includes('..') ? v : null;
+  };
+  const face = asset(value.face);
+  const tshirt = asset(value.tshirt);
+  if ((value.face && !face) || (value.tshirt && !tshirt)) return null;
+  return { colors, face, tshirt };
+}
+function sessionCookieOptions(req) {
+  const options = { httpOnly: true, secure: req.secure || req.headers['x-forwarded-proto'] === 'https', sameSite: 'lax', path: '/', maxAge: GB_SESSION_MS };
+  if (req.hostname === 'goodblox.xyz.ci' || req.hostname.endsWith('.goodblox.xyz.ci')) options.domain = '.goodblox.xyz.ci';
+  return options;
+}
+async function profileForUid(uid) {
+  const snap = await firestore.collection('users').doc(uid).get();
+  return snap.exists ? snap.data() : {};
+}
+async function findAccountByUsername(username) {
+  const found = new Map();
+  for (const field of ['username', 'characterName']) {
+    const snap = await firestore.collection('users').where(field, '==', username).limit(2).get();
+    for (const doc of snap.docs) found.set(doc.id, doc.data());
+  }
+  if (found.size !== 1) return null;
+  const [uid, data] = [...found.entries()][0];
+  return { uid: String(data.uid || uid), email: String(data.email || ''), profile: data };
+}
+async function verifySession(req) {
+  if (!firebaseReady) return null;
+  const token = readCookie(req, GB_SESSION_COOKIE);
+  if (!token) return null;
+  try { return await admin.auth().verifySessionCookie(token, true); } catch (_) { return null; }
+}
+
+app.post('/api/auth/login', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    if (!firebaseReady || !FIREBASE_WEB_API_KEY) return res.status(503).json({ error: 'GoodBlox login is not configured.' });
+    const username = clean(req.body.username, 20);
+    const password = String(req.body.password || '');
+    if (!/^[A-Za-z0-9]{3,20}$/.test(username) || !password || password.length > 256) return res.status(401).json({ error: 'Incorrect username or password.' });
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    if (!recordLoginAttempt(loginAttemptsByIp, ip, 15) || !recordLoginAttempt(loginAttemptsByName, username.toLowerCase(), 8)) return res.status(429).json({ error: 'Too many login attempts. Please wait and try again.' });
+    let account = await findAccountByUsername(username);
+    let email = account && account.email;
+    if (!email) email = username + '@goodblox.local';
+    const authResponse = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(FIREBASE_WEB_API_KEY), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    });
+    const authResult = await authResponse.json().catch(() => ({}));
+    const uid = String(authResult.localId || '');
+    if (!authResponse.ok || !uid || (account && uid !== account.uid)) return res.status(401).json({ error: 'Incorrect username or password.' });
+    const profile = account ? account.profile : await profileForUid(uid);
+    if (profile.isBanned === true) return res.status(403).json({ error: 'This GoodBlox account is restricted.' });
+    const idToken = String(authResult.idToken || '');
+    const sessionCookie = await admin.auth().createSessionCookie(idToken, { expiresIn: GB_SESSION_MS });
+    res.cookie(GB_SESSION_COOKIE, sessionCookie, sessionCookieOptions(req));
+    firestore.collection('users').doc(uid).set({ uid, lastLogin: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
+    return res.json({ ok: true, username: String(profile.username || profile.characterName || username), avatar: sanitizeAvatar(profile.avatar), expiresIn: GB_SESSION_MS });
+  } catch (error) {
+    console.error('[auth] login failed:', error.message);
+    return res.status(503).json({ error: 'GoodBlox login is temporarily unavailable.' });
+  }
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const decoded = await verifySession(req);
+  if (!decoded) return res.status(401).json({ authenticated: false });
+  try {
+    const profile = await profileForUid(decoded.uid);
+    if (profile.isBanned === true) return res.status(403).json({ authenticated: false, error: 'This GoodBlox account is restricted.' });
+    return res.json({ authenticated: true, uid: decoded.uid, username: String(profile.username || profile.characterName || decoded.name || 'GoodBlox Player'), avatar: sanitizeAvatar(profile.avatar) });
+  } catch (_) { return res.status(503).json({ authenticated: false, error: 'Could not load your GoodBlox profile.' }); }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const options = sessionCookieOptions(req);
+  delete options.maxAge;
+  res.clearCookie(GB_SESSION_COOKIE, options);
+  res.set('Cache-Control', 'no-store').json({ ok: true });
+});
+
+app.put('/api/auth/avatar', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const decoded = await verifySession(req);
+  if (!decoded) return res.status(401).json({ error: 'Sign in is required.' });
+  const avatar = sanitizeAvatar(req.body.avatar);
+  if (!avatar) return res.status(400).json({ error: 'Invalid avatar settings.' });
+  try {
+    await firestore.collection('users').doc(decoded.uid).set({ avatar }, { merge: true });
+    res.json({ ok: true, avatar });
+  } catch (error) {
+    console.error('[auth] avatar save failed:', error.message);
+    res.status(500).json({ error: 'Could not save your avatar.' });
+  }
+});
+
 // Firebase-backed user game library. Files live in Cloud Storage; Firestore
 // stores metadata only. Never expose the Admin credential to the browser.
 async function requireUser(req, res, next) {
   if (!firebaseReady) return res.status(503).json({ error: 'Firebase server is not configured.' });
-  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
-  if (!match) return res.status(401).json({ error: 'Sign in is required.' });
   try {
-    req.user = await admin.auth().verifyIdToken(match[1]);
+    const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
+    req.user = match ? await admin.auth().verifyIdToken(match[1]) : await verifySession(req);
+    if (!req.user) return res.status(401).json({ error: 'Sign in is required.' });
+    const profile = await profileForUid(req.user.uid);
+    req.user.name = String(profile.username || profile.characterName || 'GoodBlox Player');
     next();
   } catch (_) {
     res.status(401).json({ error: 'Your sign-in has expired. Sign in again.' });
