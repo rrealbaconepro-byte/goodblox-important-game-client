@@ -381,6 +381,13 @@
         }
       };
       state.session.close = function () { leaveRoom(); };
+      state.session.kick = function (playerId, reason) {
+        if (state.mode !== 'host' || !state.ws || state.ws.readyState !== 1) return false;
+        try {
+          state.ws.send(JSON.stringify({ t: 'kick', playerId: String(playerId), reason: String(reason || 'Removed by host').slice(0, 120) }));
+          return true;
+        } catch (_) { return false; }
+      };
 
       state.browsing = false;
       stopPoll();
@@ -447,6 +454,14 @@
       return;
     }
 
+    if (message.t === 'kicked') {
+      state.leaving = true;
+      if (state.session && typeof state.session.onClose === 'function') state.session.onClose('kicked');
+      setStatus(els.lobbyStatus, 'You were removed by the host.');
+      closeSocket();
+      return;
+    }
+
     if (message.t === 'hostLeft') {
       // Compatibility with older relays. New relays promote a remaining player
       // and send hostChanged instead of closing the room.
@@ -508,6 +523,19 @@
       if (player.id === session.self) bits.push('you');
       suffix.textContent = bits.length ? '(' + bits.join(', ') + ')' : '';
       row.appendChild(suffix);
+      if (session.self === session.host && player.id !== session.self) {
+        var kick = document.createElement('button');
+        kick.type = 'button';
+        kick.className = 'netBtn netQuiet';
+        kick.textContent = 'Kick';
+        kick.style.marginLeft = '10px';
+        kick.onclick = (function (id, playerName) {
+          return function () {
+            if (window.confirm('Kick ' + playerName + ' from this server?')) session.kick(id, 'Removed by host');
+          };
+        })(player.id, player.name);
+        row.appendChild(kick);
+      }
       els.lobbyPlayers.appendChild(row);
     }
   }
