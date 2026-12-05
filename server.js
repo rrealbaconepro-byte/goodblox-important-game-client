@@ -272,7 +272,10 @@ app.use(express.json({ limit: '32kb' }));
 // scoped to .goodblox.xyz.ci so sibling GoodBlox services can verify it too.
 const GB_SESSION_COOKIE = 'gb_session';
 const GB_SESSION_MS = 14 * 24 * 60 * 60 * 1000; // Firebase session cookies max out at 14 days.
-const FIREBASE_WEB_API_KEY = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyASVTQnqzLceSVjwJcJn6Qb7xglcTMf9v4';
+const FIREBASE_WEB_API_KEY_RAW = process.env.FIREBASE_WEB_API_KEY || 'AIzaSyASPTQnqLceSVjwJcJnQ6b7xglcTMf9v4';
+const FIREBASE_WEB_API_KEY = String(FIREBASE_WEB_API_KEY_RAW).trim();
+// Log safe diagnostics only; never print the API key itself.
+console.log(`[auth] Firebase Web API key configured: ${Boolean(FIREBASE_WEB_API_KEY)}; length=${FIREBASE_WEB_API_KEY.length}; surroundingWhitespace=${FIREBASE_WEB_API_KEY_RAW !== FIREBASE_WEB_API_KEY}`);
 const loginAttemptsByIp = new Map();
 const loginAttemptsByName = new Map();
 function recordLoginAttempt(map, key, maximum) {
