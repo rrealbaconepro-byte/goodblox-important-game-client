@@ -18,6 +18,8 @@ const WEB_DIR = path.join(__dirname, 'web');
 
 const ROOM_CAPACITY = 16; // The current multiplayer.js UI clamps rooms to 16.
 const MAX_PAYLOAD = 64 * 1024;
+// Bound queued WebSocket data so slow clients do not accumulate stale movement.
+const MAX_STATE_BACKLOG = 96 * 1024;
 const MAX_NAME = 40;
 const MAX_PLACE = 80;
 const MAX_ROOMS = 500;
@@ -33,9 +35,18 @@ function clean(value, max) {
 }
 
 function send(ws, data) {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(data));
-  }
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(data));
+  return true;
+}
+
+function sendLatestState(ws, data) {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  // State is superseded by the next snapshot. Drop it when the socket is behind
+  // rather than delivering a long queue of obsolete positions.
+  if (ws.bufferedAmount > MAX_STATE_BACKLOG) return false;
+  ws.send(data);
+  return true;
 }
 
 function roster(room) {
@@ -193,10 +204,10 @@ function handlePacket(ws, raw) {
   if (message.t === 'state') {
     if (player.id !== room.hostId) return;
 
-    const data = { t: 'state', d: message.d };
+    const data = JSON.stringify({ t: 'state', d: message.d });
     if (message.to === 'all' || message.to == null) {
       for (const other of room.players.values()) {
-        if (other.id !== room.hostId) send(other.ws, data);
+        if (other.id !== room.hostId) sendLatestState(other.ws, data);
       }
       return;
     }
@@ -204,7 +215,7 @@ function handlePacket(ws, raw) {
     const targets = Array.isArray(message.to) ? message.to : [message.to];
     for (const id of targets.slice(0, ROOM_CAPACITY)) {
       const target = room.players.get(String(id));
-      if (target && target.id !== room.hostId) send(target.ws, data);
+      if (target && target.id !== room.hostId) sendLatestState(target.ws, data);
     }
     return;
   }
@@ -215,7 +226,8 @@ function handlePacket(ws, raw) {
   }
 
   if (message.t === 'ping') {
-    send(ws, { t: 'pong' });
+    // Echo the client's timestamp so multiplayer.js can measure RTT.
+    send(ws, { t: 'pong', at: Number.isFinite(message.at) ? message.at : null, serverAt: Date.now() });
   }
 }
 
@@ -284,6 +296,9 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 wss.on('connection', (ws, url) => {
+  // Disable Nagle's algorithm: small real-time input packets should not wait
+  // to be coalesced with later packets.
+  if (ws._socket && typeof ws._socket.setNoDelay === 'function') ws._socket.setNoDelay(true);
   const mode = url.searchParams.get('mode');
   if (mode === 'host') {
     createRoom(ws, url.searchParams);
