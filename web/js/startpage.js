@@ -28,6 +28,19 @@ try {
 
 function save(){
   try { localStorage.setItem('RBLXstartpage', JSON.stringify(window.RBLXplayer)); } catch(e){}
+  // Keep the avatar attached to the signed-in GoodBlox account across devices.
+  if (window.GB_ACCOUNT && window.GB_ACCOUNT.username) {
+    var avatar = {
+      colors: window.RBLXplayer.colors,
+      face: window.RBLXplayer.face || null,
+      tshirt: window.RBLXplayer.tshirt || null
+    };
+    fetch('/api/auth/avatar', {
+      method: 'PUT', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatar: avatar })
+    }).catch(function(){});
+  }
 }
 
 function click(){
@@ -250,6 +263,12 @@ function setShirt(src){
  * rebuild once here as well */
 renderFaces();
 renderShirt();
+window.RBLXrefreshAvatar=function(){
+  if (nameInput) { nameInput.value=window.RBLXplayer.name; nameInput.disabled=true; }
+  render();
+  renderFaces();
+  renderShirt();
+};
 
 /* Horizontal shelves: a vertical wheel scrolls the row sideways instead of
  * forcing a drag on the scrollbar.  No-ops when the row does not overflow,
