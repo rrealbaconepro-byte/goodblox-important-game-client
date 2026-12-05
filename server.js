@@ -10,6 +10,8 @@ const http = require('node:http');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
+const multer = require('multer');
+const admin = require('firebase-admin');
 
 const app = express();
 const server = http.createServer(app);
@@ -24,6 +26,27 @@ const MAX_NAME = 40;
 const MAX_PLACE = 80;
 const MAX_ROOMS = 500;
 
+// Firebase Admin is optional for local relay-only development. Set
+// FIREBASE_SERVICE_ACCOUNT to the JSON service-account secret in Render.
+let firebaseReady = false;
+let firestore = null;
+let bucket = null;
+try {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    const credential = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    if (!admin.apps.length) admin.initializeApp({
+      credential: admin.credential.cert(credential),
+      storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'goodblox-7f743.firebasestorage.app'
+    });
+    firestore = admin.firestore();
+    bucket = admin.storage().bucket();
+    firebaseReady = true;
+  }
+} catch (error) {
+  console.error('[firebase] initialization failed:', error.message);
+}
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 32 * 1024 * 1024, files: 1 } });
 const rooms = new Map();       // room id -> room
 const clients = new Map();     // ws -> player
 
@@ -220,6 +243,17 @@ function handlePacket(ws, raw) {
     return;
   }
 
+  if (message.t === 'kick') {
+    if (player.id !== room.hostId) return;
+    const targetId = clean(message.playerId, 64);
+    const target = room.players.get(targetId);
+    if (!target || target.id === room.hostId) return;
+    send(target.ws, { t: 'kicked', reason: clean(message.reason || 'Removed by host', 120) });
+    target.ws.close(4001, 'Kicked by host');
+    leave(target.ws);
+    return;
+  }
+
   if (message.t === 'leave') {
     leave(ws);
     return;
@@ -232,13 +266,88 @@ function handlePacket(ws, raw) {
 }
 
 app.disable('x-powered-by');
+// Firebase-backed user game library. Files live in Cloud Storage; Firestore
+// stores metadata only. Never expose the Admin credential to the browser.
+async function requireUser(req, res, next) {
+  if (!firebaseReady) return res.status(503).json({ error: 'Firebase server is not configured.' });
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
+  if (!match) return res.status(401).json({ error: 'Sign in is required.' });
+  try {
+    req.user = await admin.auth().verifyIdToken(match[1]);
+    next();
+  } catch (_) {
+    res.status(401).json({ error: 'Your sign-in has expired. Sign in again.' });
+  }
+}
+
+app.get('/api/games', async (_req, res) => {
+  if (!firebaseReady) return res.status(503).json({ error: 'Game library is not configured.' });
+  try {
+    const snap = await firestore.collection('Games').where('visibility', '==', 'public')
+      .orderBy('createdAt', 'desc').limit(100).get();
+    res.set('Cache-Control', 'no-store').json({ games: snap.docs.map(d => ({ id: d.id, ...d.data(), createdAt: d.data().createdAt?.toMillis?.() || null })) });
+  } catch (error) {
+    console.error('[games] list failed:', error.message);
+    res.status(500).json({ error: 'Could not load games.' });
+  }
+});
+
+app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a game file.' });
+  const original = String(req.file.originalname || 'game').slice(0, 120);
+  const ext = path.extname(original).toLowerCase();
+  if (!['.rbxlx', '.xml'].includes(ext)) {
+    return res.status(415).json({ error: 'Upload an XML place (.rbxlx). Convert binary .rbxl files first.' });
+  }
+  const head = req.file.buffer.subarray(0, 512).toString('utf8').trimStart();
+  if (!/^<\?xml[\s\S]*?<roblox\b|^<roblox\b/i.test(head)) {
+    return res.status(415).json({ error: 'This file is not a valid XML place.' });
+  }
+  const title = clean(req.body.title || path.basename(original, ext), 60) || 'Untitled place';
+  const id = crypto.randomUUID();
+  const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
+  try {
+    await bucket.file(storagePath).save(req.file.buffer, {
+      resumable: false,
+      metadata: { contentType: 'application/xml', cacheControl: 'private, max-age=0' }
+    });
+    await firestore.collection('Games').doc(id).set({
+      title, ownerUid: req.user.uid, ownerName: clean(req.user.name || req.user.email || 'Player', 40),
+      storagePath, size: req.file.size, format: 'rbxlx', visibility: 'public',
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+    res.status(201).json({ ok: true, id, title });
+  } catch (error) {
+    console.error('[games] upload failed:', error.message);
+    try { await bucket.file(storagePath).delete(); } catch (_) {}
+    res.status(500).json({ error: 'Game could not be saved.' });
+  }
+});
+
+app.delete('/api/games/:id', requireUser, async (req, res) => {
+  if (!/^[a-f0-9-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: 'Invalid game ID.' });
+  try {
+    const ref = firestore.collection('Games').doc(req.params.id);
+    const doc = await ref.get();
+    if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+    if (doc.data().ownerUid !== req.user.uid) return res.status(403).json({ error: 'Only the owner can delete this game.' });
+    await bucket.file(doc.data().storagePath).delete({ ignoreNotFound: true });
+    await ref.delete();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[games] delete failed:', error.message);
+    res.status(500).json({ error: 'Could not delete game.' });
+  }
+});
+
 app.get('/health', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({
     ok: true,
     service: 'goodblox-multiplayer',
     rooms: rooms.size,
-    players: clients.size
+    players: clients.size,
+    firebase: firebaseReady
   });
 });
 
