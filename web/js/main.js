@@ -779,12 +779,13 @@ function step(dt){
     const cy=Math.cos(cam.yaw), sy=Math.sin(cam.yaw);
     input.moveDir.copy(_fdir.set(-sy, 0, -cy)).multiplyScalar(fwd)
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
-    /* Joiners send input to the host. The host is the only physics authority;
-     * this client renders the host snapshots instead of simulating the same body. */
+    /* Joiners: host is the only physics + pose authority. Running
+     * character.step here with default onGround=false latches FreeFall
+     * arms until a snapshot arrives (and fights the host pose after). */
     if (!(netgame && netgame.mode === 'client')) {
       controller.step(dt, input);
+      character.step(dt, input);
     }
-    character.step(dt, input);
   }
   t2=performance.now(); perf.charMs+=t2-t; t=t2;
   if (tools){
