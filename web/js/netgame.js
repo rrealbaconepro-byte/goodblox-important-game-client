@@ -432,9 +432,14 @@
     spawnPos() {
       var pads = (this.world.spawnPoints || []).filter(s => !s.destroyed);
       if (pads.length) {
-        var sp = pads[Math.floor(Math.random() * pads.length)];
-        return new THREE.Vector3(sp.cf.pos.x, sp.cf.pos.y + 7, sp.cf.pos.z);
+        var sp = (window.RBLXenv && window.RBLXenv.chooseSpawnPad)
+          ? window.RBLXenv.chooseSpawnPad(pads, this.parsed)
+          : pads[Math.floor(Math.random() * pads.length)];
+        if (sp && sp.cf && sp.cf.pos) {
+          return new THREE.Vector3(sp.cf.pos.x, sp.cf.pos.y + 7, sp.cf.pos.z);
+        }
       }
+      /* Classic engine fallback when the place has no SpawnLocation. */
       return new THREE.Vector3(0, 100, 0);
     }
 
@@ -623,7 +628,27 @@
       }
       if (this.mode === 'host') {
         rec.humanoid = new window.RBLXphysics.Humanoid(ch, this.world, { remote: true });
+        /* One grounded probe so the first snapshots are not FreeFall at pad height. */
         rec.humanoid.onGround = false;
+        try {
+          if (typeof rec.humanoid._groundProbe === 'function') {
+            var gp = rec.humanoid._groundProbe();
+            if (gp) {
+              rec.humanoid.onGround = true;
+              rec.humanoid.groundLook = gp;
+              ch.onGround = true;
+              ch.groundLook = gp;
+              if (gp.aabb && isFinite(gp.aabb.max.y)) {
+                ch.group.position.y = gp.aabb.max.y + 3.0;
+              }
+            }
+          } else {
+            /* Fallback: one physics tick so gravity/landing can resolve. */
+            rec.humanoid.step(1 / 60, ZERO_INPUT);
+          }
+        } catch (_) {
+          rec.humanoid.onGround = false;
+        }
       }
       if (rec.avatar) this.applyAvatar(rec);
       if (rec.toolBin && ch.setToolVisual) ch.setToolVisual(rec.toolBin);
@@ -952,6 +977,9 @@
         selfYawDelta = ((selfYawDelta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
         if (selfYawDelta > Math.PI) selfYawDelta -= Math.PI * 2;
         this.character.group.rotation.y += selfYawDelta * (1 - Math.exp(-24 * Math.min(dt, 0.1)));
+        /* Pose authority is the host. Drive Animate from snapshot ground/velocity
+         * so FreeFall cannot latch on default onGround=false after join. */
+        this.character.step(dt, ZERO_INPUT);
       }
 
       var k = Math.min(1, 12 * dt);
