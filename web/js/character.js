@@ -569,7 +569,11 @@ class Character {
     if (!this.alive) pose='Dead';
     else if (this.climbing) pose='Climbing';    // ladder/truss state wins
     else if (!this.onGround){
-      pose = (v.y>0)? 'Jumping' : 'FreeFall';    // ascent = Jumping event; descent = FreeFalling
+      /* Remotes / joiners can start with onGround=false before the first
+       * host snapshot. Prefer Standing over FreeFall until velocity shows
+       * a real flight (stops the frozen raised-arm pose on join). */
+      if (this.remote && Math.abs(v.y) < 0.5 && speed < 0.1) pose = 'Standing';
+      else pose = (v.y>0)? 'Jumping' : 'FreeFall';    // ascent = Jumping event; descent = FreeFalling
     }
     else pose = (speed>0.1)? 'Running' : 'Standing';  // Animate: speed>0; 0.1 floors physics jitter
     if (pose!==this.pose){
