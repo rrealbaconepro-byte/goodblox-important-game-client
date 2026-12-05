@@ -6,7 +6,7 @@
      own origin, the Goodblox Render service, and the Goodblox custom domain.
      The multiplayer relay must be served by the Render service at /rooms
      and /play. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, with your GoodBlox account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -676,6 +676,34 @@ input{ cursor:text; }
 
 })();
 </script>
+
+<!-- Firebase Web SDK initialization for the GoodBlox game client. -->
+<script type="module">
+  import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyASPTQnqzLceSVjwJcJnQ6b7xglcTMf9v4",
+    authDomain: "goodblox-7f743.firebaseapp.com",
+    projectId: "goodblox-7f743",
+    storageBucket: "goodblox-7f743.firebasestorage.app",
+    messagingSenderId: "169203662686",
+    appId: "1:169203662686:web:652be6d99dcc89cfc299cf",
+    measurementId: "G-3TBS3REELE"
+  };
+
+  // Reuse the default app if another game-client module initialized it first.
+  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  window.goodbloxFirebaseApp = app;
+
+  // Analytics is optional; login must still work if analytics is unavailable.
+  try {
+    window.goodbloxFirebaseAnalytics = getAnalytics(app);
+  } catch (error) {
+    console.warn("[firebase] Analytics unavailable:", error?.message || error);
+  }
+</script>
+
 <script type="module" src="js/account-auth.js"></script>
 <script type="module" src="js/firebase-games.js"></script>
 </body>
