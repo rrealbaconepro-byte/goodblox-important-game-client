@@ -337,32 +337,88 @@ async function verifySession(req) {
 app.post('/api/auth/login', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    if (!firebaseReady || !FIREBASE_WEB_API_KEY) return res.status(503).json({ error: 'GoodBlox login is not configured.' });
-    const username = clean(req.body.username, 20);
-    const password = String(req.body.password || '');
-    if (!/^[A-Za-z0-9]{3,20}$/.test(username) || !password || password.length > 256) return res.status(401).json({ error: 'Incorrect username or password.' });
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-    if (!recordLoginAttempt(loginAttemptsByIp, ip, 15) || !recordLoginAttempt(loginAttemptsByName, username.toLowerCase(), 8)) return res.status(429).json({ error: 'Too many login attempts. Please wait and try again.' });
-    let account = await findAccountByUsername(username);
-    let email = account && account.email;
-    if (!email) email = username + '@goodblox.local';
-    const authResponse = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(FIREBASE_WEB_API_KEY), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, returnSecureToken: true })
+    if (!firebaseReady || !FIREBASE_WEB_API_KEY) {
+      return res.status(503).json({ error: 'GoodBlox login is not configured.' });
+    }
+
+    const username = clean(req.body && req.body.username, 20);
+    const password = String((req.body && req.body.password) || '');
+    if (!/^[A-Za-z0-9]{3,20}$/.test(username) || !password || password.length > 256) {
+      return res.status(401).json({ error: 'Incorrect username or password.' });
+    }
+
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+      .split(',')[0].trim();
+    if (!recordLoginAttempt(loginAttemptsByIp, ip, 15) ||
+        !recordLoginAttempt(loginAttemptsByName, username.toLowerCase(), 8)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please wait and try again.' });
+    }
+
+    // Use the main GoodBlox website as the single source of truth for
+    // username resolution and password verification. This avoids the game
+    // client guessing an email address or using a different account lookup.
+    const mainLoginResponse = await fetch('https://goodblox.xyz.ci/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      signal: AbortSignal.timeout(15000)
     });
-    const authResult = await authResponse.json().catch(() => ({}));
-    const uid = String(authResult.localId || '');
-    if (!authResponse.ok || !uid || (account && uid !== account.uid)) return res.status(401).json({ error: 'Incorrect username or password.' });
-    const profile = account ? account.profile : await profileForUid(uid);
-    if (profile.isBanned === true) return res.status(403).json({ error: 'This GoodBlox account is restricted.' });
-    const idToken = String(authResult.idToken || '');
+    const mainLogin = await mainLoginResponse.json().catch(() => ({}));
+
+    if (!mainLoginResponse.ok || !mainLogin || !mainLogin.customToken) {
+      if (mainLoginResponse.status === 429) {
+        return res.status(429).json({ error: 'Too many login attempts. Please wait and try again.' });
+      }
+      if (mainLoginResponse.status === 503 || mainLoginResponse.status >= 500) {
+        return res.status(503).json({ error: 'GoodBlox login is temporarily unavailable.' });
+      }
+      return res.status(401).json({ error: 'Incorrect username or password.' });
+    }
+
+    // Exchange the main site's Firebase custom token for an ID token.
+    // The ID token is then converted into this service's HttpOnly session cookie.
+    const exchangeResponse = await fetch(
+      'https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=' +
+        encodeURIComponent(FIREBASE_WEB_API_KEY),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: mainLogin.customToken, returnSecureToken: true }),
+        signal: AbortSignal.timeout(15000)
+      }
+    );
+    const exchange = await exchangeResponse.json().catch(() => ({}));
+    const uid = String(exchange.localId || '');
+    const idToken = String(exchange.idToken || '');
+
+    if (!exchangeResponse.ok || !uid || !idToken) {
+      console.error('[auth] Firebase custom-token exchange failed:', exchange.error && exchange.error.message || 'Invalid response');
+      return res.status(503).json({ error: 'GoodBlox login could not establish a game session. Please try again.' });
+    }
+
+    const profile = await profileForUid(uid);
+    if (profile.isBanned === true) {
+      return res.status(403).json({ error: 'This GoodBlox account is restricted.' });
+    }
+
     const sessionCookie = await admin.auth().createSessionCookie(idToken, { expiresIn: GB_SESSION_MS });
     res.cookie(GB_SESSION_COOKIE, sessionCookie, sessionCookieOptions(req));
-    firestore.collection('users').doc(uid).set({ uid, lastLogin: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
-    return res.json({ ok: true, username: String(profile.username || profile.characterName || username), avatar: sanitizeAvatar(profile.avatar), expiresIn: GB_SESSION_MS });
+
+    firestore.collection('users').doc(uid).set({
+      uid,
+      lastLogin: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(() => {});
+
+    return res.json({
+      ok: true,
+      username: String(profile.username || profile.characterName || username),
+      avatar: sanitizeAvatar(profile.avatar),
+      expiresIn: GB_SESSION_MS
+    });
   } catch (error) {
-    console.error('[auth] login failed:', error.message);
-    return res.status(503).json({ error: 'GoodBlox login is temporarily unavailable.' });
+    // Do not log passwords, custom tokens, ID tokens, or session cookies.
+    console.error('[auth] login failed:', error.name === 'TimeoutError' ? 'Authentication request timed out' : error.message);
+    return res.status(503).json({ error: 'GoodBlox login is temporarily unavailable. Please try again.' });
   }
 });
 
