@@ -779,10 +779,10 @@ function step(dt){
     const cy=Math.cos(cam.yaw), sy=Math.sin(cam.yaw);
     input.moveDir.copy(_fdir.set(-sy, 0, -cy)).multiplyScalar(fwd)
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
-    /* In a network client the host is the sole physics authority.
-     * Do not run a second local Humanoid simulation: it races the host's
-     * snapshots and causes the joiner's character to drift/fly. The
-     * character step remains so its visual animation can update. */
+    /* Network clients do not own character physics. The host simulates
+     * this player's input and sends authoritative snapshots. Running the
+     * local controller here as well makes two physics simulations fight,
+     * which causes joiners to drift, snap, or fly. Keep visual animation. */
     if (!(netgame && netgame.mode === 'client')) {
       controller.step(dt, input);
     }
