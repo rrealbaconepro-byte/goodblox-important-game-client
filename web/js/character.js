@@ -602,12 +602,15 @@ class Character {
       this._fallSfxArmed=false;
       window.Sounds.sound('swoosh.wav', {volume:0.35});
     }
+    /* Remote replicas do not receive local Humanoid events, so an Animate
+     * Lua script cannot drive their joints. Always use the built-in pose
+     * driver for remote characters, even when Animate Lua is active locally. */
     /* the Animate main loop samples servo targets at 10Hz
      * (`if time > nextTime then move(time); nextTime = time + 0.1`): the
      * per-tick servo chase against those held targets produces the classic
      * stair-lagged robotic swing  recomputing targets every frame would
      * smooth it away and lose the look */
-    if (!this.animateLua && this.animTime > (this.animNext||0)){
+    if ((this.remote || !this.animateLua) && this.animTime > (this.animNext||0)){
       this.move(this.animTime);
       this.animNext=this.animTime+0.1;
     }
