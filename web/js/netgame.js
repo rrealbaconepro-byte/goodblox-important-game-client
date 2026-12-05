@@ -15,8 +15,6 @@
   var THREE = window.THREE;
   var ZERO_INPUT = { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 };
   var SNAPSHOT_HZ = 30;
-  var REMOTE_INTERPOLATION_MS = 50;
-  var MAX_REMOTE_SNAPSHOTS = 8;
   var INPUT_HZ = 60;
   var INPUT_TIMEOUT = 500;
   var RESPAWN_MS = 5000;
@@ -191,6 +189,9 @@
       this.inputSeq = 0;
       this.inputHist = [];
       this.lastAck = 0;
+      this.selfTarget = new THREE.Vector3();
+      this.selfTargetYaw = 0;
+      this.selfHasTarget = false;
       this.chatLog = new Map();
       this.remoteChatTimes = [];
       this.safeOnly = !!(typeof window !== 'undefined' && window.RBLXsafeOnlyMode);
@@ -571,7 +572,6 @@
             health: 100,
             alive: true,
             hasTarget: false,
-            snapshots: [],
             avatar: null,
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
@@ -937,42 +937,48 @@
           this.session.send(tm);
         }
       }
+      /* The local avatar is also host-authoritative. Smooth toward the most
+       * recent snapshot; do not run a second local physics simulation. */
+      if (this.character && this.selfHasTarget) {
+        var selfPos = this.character.group.position;
+        var selfDist = selfPos.distanceTo(this.selfTarget);
+        if (selfDist > 18) {
+          selfPos.copy(this.selfTarget);
+        } else {
+          var selfK = 1 - Math.exp(-24 * Math.min(dt, 0.1));
+          selfPos.lerp(this.selfTarget, selfK);
+        }
+        var selfYawDelta = this.selfTargetYaw - this.character.group.rotation.y;
+        selfYawDelta = ((selfYawDelta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        if (selfYawDelta > Math.PI) selfYawDelta -= Math.PI * 2;
+        this.character.group.rotation.y += selfYawDelta * (1 - Math.exp(-24 * Math.min(dt, 0.1)));
+      }
+
+      var k = Math.min(1, 12 * dt);
       for (var r of this.remotes.values()) {
         var ch = r.character;
         if (!ch) continue;
         if (r.hasTarget) {
-          /*
-           * Render from a short timestamped snapshot buffer. This avoids
-           * chasing a moving target forever (which makes remote players trail
-           * behind), while keeping the buffer short to limit added latency.
-           */
-          var samples = r.snapshots || [];
-          var renderAt = performance.now() - REMOTE_INTERPOLATION_MS;
-          var a = null, b = null;
-          for (var si = 0; si < samples.length; si++) {
-            if (samples[si].at <= renderAt) a = samples[si];
-            if (samples[si].at >= renderAt) { b = samples[si]; break; }
-          }
-          if (!a) a = samples[0] || null;
-          if (!b) b = samples.length ? samples[samples.length - 1] : null;
-
-          if (a && b) {
-            var span = b.at - a.at;
-            var alpha = span > 0
-              ? clampNum((renderAt - a.at) / span, 0, 1, 0)
-              : 1;
-            var px = ch.group.position;
-            px.set(
-              a.x + (b.x - a.x) * alpha,
-              a.y + (b.y - a.y) * alpha,
-              a.z + (b.z - a.z) * alpha
-            );
-            var yawDelta = ((b.yaw - a.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-            ch.group.rotation.y = a.yaw + yawDelta * alpha;
+          /* Glide toward the latest snapshot.  A big target jump (packet
+           * gap, respawn, host teleport) is capped instead of lerping a
+           * large fraction of it in one frame, which read as teleporting. */
+          var px = ch.group.position;
+          var dx = r.target.x - px.x, dy = r.target.y - px.y, dz = r.target.z - px.z;
+          var dist = Math.hypot(dx, dy, dz);
+          var cap = (30 + Math.hypot(r.velocity.x, r.velocity.y, r.velocity.z) * 1.5) * dt;
+          if (dist > cap && dist > 0.0001) {
+            var sc = cap / dist;
+            px.x += dx * sc;
+            px.y += dy * sc;
+            px.z += dz * sc;
           } else {
-            ch.group.position.copy(r.target);
-            ch.group.rotation.y = r.targetYaw;
+            px.lerp(r.target, k);
           }
+          var dyaw = wrapYaw(r.targetYaw) - ch.group.rotation.y;
+          dyaw = ((dyaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          if (!isFinite(dyaw)) dyaw = 0;
+          ch.group.rotation.y += dyaw * k;
         }
         ch.velocity.copy(r.velocity);
         ch.onGround = r.onGround;
@@ -1169,71 +1175,35 @@
           if (!this.character) continue;
           var wasAlive = this.character.alive;
           var p = this.character.group.position;
-          var err = Math.hypot(p.x - x, p.y - y, p.z - z);
-          var ack = Math.floor(Number(e.k));
-          var ackOK = Number.isFinite(ack) && ack > 0;
+          var hadTarget = this.selfHasTarget;
+
+          this.selfTarget.set(x, y, z);
+          this.selfTargetYaw = yaw;
+          this.selfHasTarget = true;
+
           if (e.a === 0) {
             this.character.alive = false;
-          } else if (!wasAlive) {
-            this.character.respawn();
-            this.character.group.position.set(x, y, z);
-            this.character.velocity.set(0, 0, 0);
-            this.character.onGround = false;
-            this.resetController(this.controller);
-            this.selfSynced = true;
-            this.inputHist = [];
-            this.lastAck = 0;
-          }
-          if (!this.selfSynced) {
-            p.set(x, y, z);
-            this.selfSynced = true;
-            this.inputHist = [];
-            if (ackOK) this.lastAck = ack;
-          } else if (e.a !== 0) {
-            /* Reconcile against the host's state at the last input it
-             * processed, not its current state: the current host position
-             * trails the local predictor by the network latency, and using
-             * it was what snapped the player back mid-run/mid-jump. */
-            if (ackOK && ack > this.lastAck) {
-              var hist = null;
-              for (var hi = 0; hi < this.inputHist.length; hi++) {
-                if (this.inputHist[hi].s === ack) { hist = this.inputHist[hi]; break; }
-              }
-              if (hist && Array.isArray(e.kp) && e.kp.length >= 3) {
-                var kx = Number(e.kp[0]), ky = Number(e.kp[1]), kz = Number(e.kp[2]);
-                if (isFinite(kx) && isFinite(ky) && isFinite(kz)) {
-                  var dx = kx - hist.x, dy = ky - hist.y, dz = kz - hist.z;
-                  var ae = Math.hypot(dx, dy, dz);
-                  if (ae > 0.5) {
-                    /* Cap one correction so a real desync (collision,
-                     * explosion) catches up over a few snapshots instead of
-                     * teleporting. */
-                    var sc = ae > 4 ? 4 / ae : 1;
-                    p.x += dx * sc;
-                    p.y += dy * sc;
-                    p.z += dz * sc;
-                  }
-                }
-              }
-              this.lastAck = ack;
-              this.inputHist = this.inputHist.filter(function (h) { return h.s > ack; });
+          } else {
+            if (!wasAlive) {
+              this.character.respawn();
+              this.resetController(this.controller);
+              this.character.velocity.set(0, 0, 0);
+              p.copy(this.selfTarget);
+            } else if (!hadTarget || p.distanceTo(this.selfTarget) > 18) {
+              /* Initial synchronization and genuine respawns/teleports. */
+              p.copy(this.selfTarget);
             }
-            /* Last-resort guard against a host/client state mismatch too
-             * large for the ack correction (or an older host with no ack). */
-            if (err > 20 || Math.abs(p.y - y) > 12) p.set(x, y, z);
+            this.character.alive = true;
           }
-          this.selfSynced = true;
-          /* A host-side impulse (jumppad, explosion, beacon throw) must
-           * reach the local predictor: adopt the host velocity only when
-           * it differs by more than normal walk/jump drift. */
-          if (Array.isArray(e.v) && e.v.length >= 3 && this.character.velocity) {
-            var hvx = clampNum(e.v[0], -1000, 1000, 0);
-            var hvy = clampNum(e.v[1], -1000, 1000, 0);
-            var hvz = clampNum(e.v[2], -1000, 1000, 0);
-            var cv = this.character.velocity;
-            if (Math.abs(hvy - cv.y) > 8 || Math.abs(hvx - cv.x) > 8 || Math.abs(hvz - cv.z) > 8)
-              cv.set(hvx, hvy, hvz);
+
+          if (Array.isArray(e.v) && e.v.length >= 3) {
+            this.character.velocity.set(
+              clampNum(e.v[0], -1000, 1000, 0),
+              clampNum(e.v[1], -1000, 1000, 0),
+              clampNum(e.v[2], -1000, 1000, 0)
+            );
           }
+          this.character.onGround = !!e.g;
           var h = Number(e.h);
           if (isFinite(h)) this.character.health = Math.max(0, Math.min(200, h));
           var sc = Math.max(0, Math.min(4096, Number(e.c) || 0));
@@ -1242,6 +1212,7 @@
             if (this.character.setTagColor) this.character.setTagColor(this.teamCSS(sc));
             this.updatePlayersUI();
           }
+          this.selfSynced = true;
           continue;
         }
 
@@ -1261,7 +1232,6 @@
             health: 100,
             alive: true,
             hasTarget: false,
-            snapshots: [],
             avatar: null,
             input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
             lastInput: 0,
@@ -1281,32 +1251,8 @@
           });
         }
 
-        var hadTarget = rec.hasTarget;
         rec.target.set(x, y, z);
         rec.targetYaw = yaw;
-        rec.hasTarget = true;
-
-        /* Keep only a short receive-time history for smooth remote rendering. */
-        if (!Array.isArray(rec.snapshots)) rec.snapshots = [];
-        var receivedAt = performance.now();
-        var previous = rec.snapshots.length
-          ? rec.snapshots[rec.snapshots.length - 1] : null;
-
-        /* A large discontinuity is a teleport/respawn, not a path to blend. */
-        if (previous &&
-            Math.hypot(x - previous.x, y - previous.y, z - previous.z) > 80) {
-          rec.snapshots.length = 0;
-          previous = null;
-        }
-        if (!previous || receivedAt > previous.at) {
-          rec.snapshots.push({
-            at: receivedAt, x: x, y: y, z: z, yaw: yaw
-          });
-          if (rec.snapshots.length > MAX_REMOTE_SNAPSHOTS) {
-            rec.snapshots.splice(0, rec.snapshots.length - MAX_REMOTE_SNAPSHOTS);
-          }
-        }
-
         if (Array.isArray(e.v) && e.v.length >= 3) {
           rec.velocity.set(
             clampNum(e.v[0], -1000, 1000, 0),
@@ -1331,14 +1277,14 @@
         }
         if (wasDead && rec.alive) {
           rec.hasTarget = true;
-          rec.snapshots = [{ at: receivedAt, x: x, y: y, z: z, yaw: yaw }];
           if (rec.character) {
             rec.character.respawn();
             rec.character.group.position.copy(rec.target);
             rec.character.group.rotation.y = yaw;
           }
         }
-        if (!hadTarget) {
+        if (!rec.hasTarget) {
+          rec.hasTarget = true;
           if (rec.character) {
             rec.character.group.position.copy(rec.target);
             rec.character.group.rotation.y = yaw;
