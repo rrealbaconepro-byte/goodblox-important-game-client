@@ -30,6 +30,12 @@
   function $(id) { return document.getElementById(id); }
   function setText(el, text) { if (el) el.textContent = text == null ? '' : String(text); }
   function show(el, on) { if (el) el.style.display = on ? 'flex' : 'none'; }
+  function showQuickPlayLoading() {
+    var bar = $('loadingBar');
+    if (!bar) return;
+    if (!window.__gbQuickPlayStartedAt) window.__gbQuickPlayStartedAt = Date.now();
+    bar.style.display = 'flex';
+  }
 
   function relayBase() {
     var cfg = window.RBLX_NET_CONFIG || {};
@@ -619,6 +625,7 @@
         !(window.GB_GUEST && window.GB_GUEST.guest)) return;
 
     state.autoLaunchStarted = true;
+    showQuickPlayLoading();
     try {
       if (!place) {
         var response = await fetch('/api/games/' + encodeURIComponent(gameId), {
@@ -637,6 +644,8 @@
       if (!started) throw new Error('Could not connect to a multiplayer server. Check the relay configuration.');
     } catch (error) {
       state.autoLaunchStarted = false;
+      var loading = $('loadingBar'); if (loading) loading.style.display = 'none';
+      window.__gbQuickPlayStartedAt = 0;
       show(els.roomLobby, true);
       setStatus(els.lobbyStatus, error && error.message ? error.message : 'Could not start multiplayer.');
     }
@@ -660,9 +669,12 @@
     els.modePlay.onclick = async function () {
       hideAll();
       state.autoLaunchStarted = true;
+      showQuickPlayLoading();
       var started = await quickPlay(null);
       if (!started) {
         state.autoLaunchStarted = false;
+        var loading = $('loadingBar'); if (loading) loading.style.display = 'none';
+        window.__gbQuickPlayStartedAt = 0;
         show(els.roomLobby, true);
         setStatus(els.lobbyStatus, 'Could not start multiplayer. Check the relay connection.');
       }
