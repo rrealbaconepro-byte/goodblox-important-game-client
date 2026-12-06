@@ -13,6 +13,7 @@
   var els = {};
   var state = {
     place: null,
+    gameId: null,
     onSolo: null,
     browsing: false,
     fetching: false,
@@ -23,7 +24,8 @@
     connectTimer: null,
     leaving: false,
     headless: false,
-    autoLaunchStarted: false
+    autoLaunchStarted: false,
+    autoLaunchAttempts: 0
   };
 
   function $(id) { return document.getElementById(id); }
@@ -137,6 +139,7 @@
   function cancelMode() {
     hideAll();
     state.place = null;
+    state.gameId = null;
     state.onSolo = null;
   }
 
@@ -164,8 +167,10 @@
     var controller = window.AbortController ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, 5000) : null;
     var place = state.place;
+    var gameId = state.gameId || place;
 
-    fetch(httpBase(base) + '/rooms?place=' + encodeURIComponent(place), {
+    fetch(httpBase(base) + '/rooms?place=' + encodeURIComponent(place) +
+      '&gameId=' + encodeURIComponent(gameId), {
       cache: 'no-store',
       signal: controller ? controller.signal : undefined
     })
@@ -198,6 +203,7 @@
     for (var i = 0; i < rooms.length; i++) {
       var room = rooms[i];
       if (!room || typeof room.id !== 'string' || room.place !== state.place) continue;
+      if (state.gameId && room.gameId !== state.gameId) continue;
       var players = Math.max(0, Math.min(16, Number(room.players) || 0));
       var max = Math.max(2, Math.min(16, Number(room.max) || 16));
 
@@ -254,7 +260,7 @@
     var base = relayBase();
     if (!base) {
       setStatus(els.sbStatus, 'Multiplayer is not configured in this build.');
-      return;
+      return false;
     }
     state.mode = mode;
     state.headless = mode === 'host' && !!(opts && opts.headless);
@@ -265,6 +271,7 @@
     params.set('mode', mode);
     params.set('name', clientName());
     params.set('place', state.place);
+    params.set('gameId', state.gameId || state.place);
     if (mode === 'join') params.set('room', roomId || '');
     var url = wsBase(base) + '/play?' + params.toString();
 
@@ -303,7 +310,7 @@
 
     ws.onerror = function () {
       if (state.ws === ws && !state.session) {
-        setStatus(els.sbStatus, 'Could not reach the relay. Play Solo still works.');
+        setStatus(els.sbStatus, 'Could not reach the relay. Check the game-client server and try again.');
       }
     };
 
@@ -324,15 +331,26 @@
           }
         }
       } else if (state.browsing) {
-        setStatus(els.sbStatus, 'The relay closed the connection. Play Solo still works.');
+        setStatus(els.sbStatus, 'The relay closed the connection. Try refreshing the server list.');
+      } else if (state.autoLaunchStarted && state.autoLaunchAttempts < 3 &&
+                 new URLSearchParams(window.location.search).has('game')) {
+        state.autoLaunchStarted = false;
+        setTimeout(autoLaunchFromUrl, 1200);
       }
     };
+    return true;
   }
 
   function handleMessage(message) {
     if (message.t === 'welcome') {
       if (state.session) return;
       var relayPlace = String(message.place || '');
+      var relayGameId = String(message.gameId || state.gameId || '');
+      if (state.gameId && relayGameId && relayGameId !== state.gameId) {
+        closeSocket();
+        setStatus(els.sbStatus, 'The relay returned a different game. Refresh the game page.');
+        return;
+      }
       var welcomePlace = state.place && relayPlace === state.place
         ? state.place
         : (knownPlace(state.place) ? String(state.place)
@@ -349,6 +367,7 @@
       state.session = {
         room: String(message.room || '').slice(0, 64),
         place: welcomePlace,
+        gameId: relayGameId,
         self: String(message.self || '').slice(0, 64),
         host: String(message.host || '').slice(0, 64),
         max: Math.max(2, Math.min(16, Number(message.max) || 16)),
@@ -532,23 +551,25 @@
 
   /* ---------------------- direct game links ---------------------- */
   function autoLaunchFromUrl() {
-    if (state.autoLaunchStarted || state.ws || state.session) return;
+    if (state.ws || state.session) return;
     var params = new URLSearchParams(window.location.search);
     var gameId = params.get('game');
     var place = params.get('place');
     if (!gameId || !place) return;
 
-    // The game-detail page has already established the shared account cookie.
+    // account-auth.js dispatches this after /api/auth/me succeeds or after login.
     if (!(window.GB_ACCOUNT && window.GB_ACCOUNT.username) &&
         !(window.GB_GUEST && window.GB_GUEST.guest)) return;
 
-    state.autoLaunchStarted = true;
     state.place = String(place).slice(0, 80);
+    state.gameId = String(gameId).slice(0, 100);
     state.onSolo = null;
     state.browsing = false;
     var roomId = params.get('room');
-    if (roomId) connect('join', roomId);
-    else connect('host');
+    state.autoLaunchStarted = true;
+    state.autoLaunchAttempts++;
+    var started = roomId ? connect('join', roomId) : connect('host');
+    if (!started) state.autoLaunchStarted = false;
   }
 
   window.addEventListener('goodblox-account', autoLaunchFromUrl);
