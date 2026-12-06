@@ -15,9 +15,19 @@ async function refreshGames() {
     for (const game of data.games) {
       const row = document.createElement('div');
       row.className = 'pl';
-      const title = document.createElement('b'); title.textContent = game.title || 'Untitled place';
-      const meta = document.createElement('span'); meta.textContent = ' · ' + Math.ceil((game.size || 0) / 1024) + ' KB';
-      row.append(title, meta); list.append(row);
+      const link = document.createElement('a');
+      link.href = '/web/?game=' + encodeURIComponent(game.id) + '&place=' + encodeURIComponent(game.title || 'Untitled place');
+      link.style.color = 'inherit';
+      link.style.textDecoration = 'none';
+      const title = document.createElement('b');
+      title.textContent = game.title || 'Untitled place';
+      const meta = document.createElement('span');
+      meta.textContent = ' · by ' + (game.ownerName || 'Player') + ' · ' +
+        Number(game.playedCount || 0).toLocaleString() + ' plays · ' +
+        Math.ceil((game.size || 0) / 1024) + ' KB';
+      link.append(title, meta);
+      row.append(link);
+      list.append(row);
     }
   } catch (error) { list.textContent = error.message; }
 }
