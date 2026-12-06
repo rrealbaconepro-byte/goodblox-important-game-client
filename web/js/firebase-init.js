@@ -1,10 +1,9 @@
 // GoodBlox Firebase Web SDK initialization.
-// Keep this as an external module: the page CSP permits same-origin scripts.
+// External module keeps initialization compatible with the page CSP.
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyASPTQnqzLceSVjwJcJnQ6b7xglcTMf9v4",
+  apiKey: "AIzaSyASPTQnqLceSVjwJcJnQ6b7xglcTMf9v4",
   authDomain: "goodblox-7f743.firebaseapp.com",
   projectId: "goodblox-7f743",
   storageBucket: "goodblox-7f743.firebasestorage.app",
@@ -13,14 +12,13 @@ const firebaseConfig = {
   measurementId: "G-3TBS3REELE"
 };
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-window.goodbloxFirebaseApp = app;
-
-// Analytics is optional and must never prevent account login.
 try {
-  window.goodbloxFirebaseAnalytics = getAnalytics(app);
+  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  window.goodbloxFirebaseApp = app;
+  window.dispatchEvent(new Event("goodblox-firebase-ready"));
 } catch (error) {
-  console.warn("[firebase] Analytics unavailable:", error?.message || error);
+  console.error("[firebase] Initialization failed:", error);
+  window.dispatchEvent(new CustomEvent("goodblox-firebase-error", {
+    detail: { message: error?.message || "Firebase initialization failed." }
+  }));
 }
-
-window.dispatchEvent(new Event("goodblox-firebase-ready"));
