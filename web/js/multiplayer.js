@@ -22,7 +22,8 @@
     mode: null,
     connectTimer: null,
     leaving: false,
-    headless: false
+    headless: false,
+    autoLaunchStarted: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -331,8 +332,11 @@
   function handleMessage(message) {
     if (message.t === 'welcome') {
       if (state.session) return;
-      var welcomePlace = knownPlace(state.place) ? String(state.place)
-        : (knownPlace(message.place) ? String(message.place) : '');
+      var relayPlace = String(message.place || '');
+      var welcomePlace = state.place && relayPlace === state.place
+        ? state.place
+        : (knownPlace(state.place) ? String(state.place)
+          : (knownPlace(message.place) ? String(message.place) : ''));
       if (!welcomePlace) {
         closeSocket();
         if (state.browsing) setStatus(els.sbStatus, 'The relay sent an unknown place.');
@@ -381,13 +385,6 @@
         }
       };
       state.session.close = function () { leaveRoom(); };
-      state.session.kick = function (playerId, reason) {
-        if (state.mode !== 'host' || !state.ws || state.ws.readyState !== 1) return false;
-        try {
-          state.ws.send(JSON.stringify({ t: 'kick', playerId: String(playerId), reason: String(reason || 'Removed by host').slice(0, 120) }));
-          return true;
-        } catch (_) { return false; }
-      };
 
       state.browsing = false;
       stopPoll();
@@ -454,14 +451,6 @@
       return;
     }
 
-    if (message.t === 'kicked') {
-      state.leaving = true;
-      if (state.session && typeof state.session.onClose === 'function') state.session.onClose('kicked');
-      setStatus(els.lobbyStatus, 'You were removed by the host.');
-      closeSocket();
-      return;
-    }
-
     if (message.t === 'hostLeft') {
       // Compatibility with older relays. New relays promote a remaining player
       // and send hostChanged instead of closing the room.
@@ -523,19 +512,6 @@
       if (player.id === session.self) bits.push('you');
       suffix.textContent = bits.length ? '(' + bits.join(', ') + ')' : '';
       row.appendChild(suffix);
-      if (session.self === session.host && player.id !== session.self) {
-        var kick = document.createElement('button');
-        kick.type = 'button';
-        kick.className = 'netBtn netQuiet';
-        kick.textContent = 'Kick';
-        kick.style.marginLeft = '10px';
-        kick.onclick = (function (id, playerName) {
-          return function () {
-            if (window.confirm('Kick ' + playerName + ' from this server?')) session.kick(id, 'Removed by host');
-          };
-        })(player.id, player.name);
-        row.appendChild(kick);
-      }
       els.lobbyPlayers.appendChild(row);
     }
   }
@@ -553,6 +529,30 @@
     hideAll();
     if (els.sbHost) els.sbHost.disabled = false;
   }
+
+  /* ---------------------- direct game links ---------------------- */
+  function autoLaunchFromUrl() {
+    if (state.autoLaunchStarted || state.ws || state.session) return;
+    var params = new URLSearchParams(window.location.search);
+    var gameId = params.get('game');
+    var place = params.get('place');
+    if (!gameId || !place) return;
+
+    // The game-detail page has already established the shared account cookie.
+    if (!(window.GB_ACCOUNT && window.GB_ACCOUNT.username) &&
+        !(window.GB_GUEST && window.GB_GUEST.guest)) return;
+
+    state.autoLaunchStarted = true;
+    state.place = String(place).slice(0, 80);
+    state.onSolo = null;
+    state.browsing = false;
+    var roomId = params.get('room');
+    if (roomId) connect('join', roomId);
+    else connect('host');
+  }
+
+  window.addEventListener('goodblox-account', autoLaunchFromUrl);
+  window.addEventListener('goodblox-guest', autoLaunchFromUrl);
 
   /* ------------------------- bindings ------------------------- */
   function init() {
@@ -582,6 +582,7 @@
     window.addEventListener('pagehide', function () {
       closeSocket();
     });
+    autoLaunchFromUrl();
   }
 
   if (document.readyState === 'loading') {
