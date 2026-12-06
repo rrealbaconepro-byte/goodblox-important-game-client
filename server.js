@@ -434,13 +434,12 @@ app.post('/api/auth/session', async (req, res) => {
       return res.status(503).json({ error: 'GoodBlox login is not configured.' });
     }
 
+    // The main GoodBlox website is an explicitly allowlisted caller.
+    // The global CORS middleware above sends credentialed CORS headers only
+    // for GAME_API_ORIGINS; enforce the same allowlist on this sensitive route.
     const origin = req.get('origin');
-    if (origin) {
-      let originHost = '';
-      try { originHost = new URL(origin).host; } catch (_) {}
-      if (!originHost || originHost !== req.get('host')) {
-        return res.status(403).json({ error: 'Cross-origin session requests are not allowed.' });
-      }
+    if (origin && !GAME_API_ORIGINS.has(origin)) {
+      return res.status(403).json({ error: 'This website is not allowed to create a GoodBlox session.' });
     }
 
     const idToken = String((req.body && req.body.idToken) || '');
