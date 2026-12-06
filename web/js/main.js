@@ -384,7 +384,6 @@ async function joinPlace(name, providedText, netOpts){
       ? 'Hosting without a local player · joiners can play'
       : 'WASD move · Space jump · right-drag camera · wheel zoom · / chat · 1-0 tools' +
         (netMode === 'client' ? ' · peer-hosted room' : ''), null, '#ffff00');
-    return true;
   } catch (err){
     console.error(err);
     ui.notify('Join failed: '+(err.message||err));
@@ -394,7 +393,6 @@ async function joinPlace(name, providedText, netOpts){
     document.getElementById('login').style.display='block';
     document.getElementById('login').scrollTop=0;     // the site opens at the very top
     document.getElementById('loadingBar').style.display='none';
-    return false;
   }
 }
 
@@ -505,6 +503,41 @@ function bindInput(canvas){
     if (e.button===0) mouse.leftDown=false;
     else if (e.button===2) mouse.rightDown=false;
   });
+  /* Touch camera: drag anywhere on the right side of the viewport.
+   * The left side is reserved for the movement joystick. Use pointer capture
+   * and non-passive touch handling so Safari does not scroll/zoom the page. */
+  let touchCameraPointer=null;
+  let touchCameraX=0, touchCameraY=0;
+  canvas.style.touchAction='none';
+  canvas.style.webkitUserSelect='none';
+  canvas.addEventListener('pointerdown', e=>{
+    if (e.pointerType!=='touch') return;
+    const startPage=document.getElementById('login');
+    if (startPage && getComputedStyle(startPage).display!=='none') return;
+    if (e.clientX < window.innerWidth*0.36) return;
+    if (touchCameraPointer!==null) return;
+    touchCameraPointer=e.pointerId;
+    touchCameraX=e.clientX; touchCameraY=e.clientY;
+    try { canvas.setPointerCapture(e.pointerId); } catch(_){}
+    e.preventDefault();
+  }, {passive:false});
+  canvas.addEventListener('pointermove', e=>{
+    if (e.pointerType!=='touch' || e.pointerId!==touchCameraPointer) return;
+    const dx=e.clientX-touchCameraX, dy=e.clientY-touchCameraY;
+    touchCameraX=e.clientX; touchCameraY=e.clientY;
+    cam.yaw-=dx*0.0052;
+    cam.pitch=Math.max(-1.25, Math.min(1.25, cam.pitch+dy*0.0035));
+    e.preventDefault();
+  }, {passive:false});
+  const endTouchCamera=e=>{
+    if (e.pointerId!==touchCameraPointer) return;
+    touchCameraPointer=null;
+  };
+  canvas.addEventListener('pointerup', endTouchCamera);
+  canvas.addEventListener('pointercancel', endTouchCamera);
+  canvas.addEventListener('lostpointercapture', endTouchCamera);
+  window.addEventListener('blur', ()=>{ touchCameraPointer=null; });
+
   canvas.addEventListener('contextmenu', e=>e.preventDefault());
   window.addEventListener('mousemove', e=>{
     const dx=e.movementX||0, dy=e.movementY||0;
@@ -741,7 +774,9 @@ function step(dt){
     const cy=Math.cos(cam.yaw), sy=Math.sin(cam.yaw);
     input.moveDir.copy(_fdir.set(-sy, 0, -cy)).multiplyScalar(fwd)
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
-    controller.step(dt, input);
+    /* In multiplayer join mode, the host owns Humanoid physics. Do not
+     * run a second local solver that can fight the host snapshots. */
+    if (netMode !== 'client') controller.step(dt, input);
     character.step(dt, input);
   }
   t2=performance.now(); perf.charMs+=t2-t; t=t2;
@@ -823,69 +858,19 @@ window.addEventListener('load', boot);
 /* The relay lobby calls this after welcome. Host & Play enters the world;
  * a joiner loads the same static place and receives host snapshots. */
 window.RBLXstartNetworkGame = async function (payload) {
-  if (!payload || !payload.session) return false;
-
-  const session = payload.session;
-  const gameId = String(session.gameId || '');
-  const placeName = String(session.place || '');
-
-  /*
-   * Community games are stored by the GoodBlox game service, not in the
-   * bundled places/ directory. Fetch their XML before entering the normal
-   * parser/build/spawn pipeline. Built-in places continue using the original
-   * bundled-place loader.
-   */
-  const isBundledPlace = gameId.startsWith('builtin:') ||
-    (Array.isArray(window.PLACE_REGISTRY) && window.PLACE_REGISTRY.indexOf(placeName) >= 0);
-
-  if (gameId && !isBundledPlace) {
-    try {
-      const response = await fetch('/api/games/' + encodeURIComponent(gameId) + '/content', {
-        method: 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'Accept': 'application/xml, text/xml, */*' }
-      });
-      if (!response.ok) {
-        let detail = '';
-        try {
-          const data = await response.json();
-          detail = data && data.error ? ' ' + data.error : '';
-        } catch (_) {}
-        throw new Error('Could not download this community game (HTTP ' + response.status + ').' + detail);
-      }
-
-      const text = await response.text();
-      if (!text || text.length > MAX_PLACE_BYTES || !/<roblox\b/i.test(text.slice(0, 4096))) {
-        throw new Error('The downloaded game is empty, too large, or is not a valid XML place.');
-      }
-
-      const started = await joinPlace(placeName || 'Community Game', text, payload);
-      if (!started) return false;
-
-      // Count a play only after the place has parsed and entered the game.
-      fetch('/api/games/' + encodeURIComponent(gameId) + '/play', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store'
-      }).catch(function (error) {
-        console.warn('[games] play count update failed:', error);
-      });
-      return true;
-    } catch (error) {
-      console.error('[games] community game launch failed:', error);
-      ui.notify(error && error.message ? error.message : 'Could not load this community game.');
-      const login = document.getElementById('login');
-      if (login) login.style.display = 'block';
-      const loading = document.getElementById('loadingBar');
-      if (loading) loading.style.display = 'none';
-      return false;
-    }
+  if (!payload || !payload.session) return;
+  const params = new URLSearchParams(window.location.search);
+  const gameId = params.get('game');
+  if (gameId && !gameId.startsWith('builtin:')) {
+    const response = await fetch('/api/games/' + encodeURIComponent(gameId) + '/content',
+      { credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not download this community game (HTTP ' + response.status + ').');
+    const placeXml = await response.text();
+    if (!placeXml || !/<roblox[\s>]/i.test(placeXml)) throw new Error('The uploaded game file is not valid XML place data.');
+    await joinPlace(payload.session.place, placeXml, payload);
+    return;
   }
-
-  // The original bundled-place path remains unchanged for Play Solo and
-  // built-in multiplayer places.
-  return await joinPlace(placeName, null, payload);
+  await joinPlace(payload.session.place, null, payload);
 };
 window.__leaveGame=()=>{ location.reload(); };
 })();
