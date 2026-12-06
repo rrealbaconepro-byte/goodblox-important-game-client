@@ -12,6 +12,10 @@ import {
 const $ = id => document.getElementById(id);
 const gate = $('accountGate');
 const form = $('accountLoginForm');
+const actions = $('accountActionButtons');
+const openLoginButton = $('accountLoginOpenButton');
+const quickGuestButton = $('accountGuestQuickButton');
+const closeLoginButton = $('accountLoginCloseButton');
 const status = message => {
   const el = $('accountLoginStatus');
   if (el) el.textContent = message || '';
@@ -44,7 +48,8 @@ function showSignedIn(label) {
   if (signedIn) signedIn.textContent = label;
   const signOutButton = $('gameSignOut');
   if (signOutButton) {
-    signOutButton.hidden = false;
+    const active = !!(window.GB_ACCOUNT || window.GB_GUEST?.guest);
+    signOutButton.hidden = !active;
     signOutButton.textContent = window.GB_GUEST ? 'Exit Guest Mode' : 'Sign out';
   }
 }
@@ -61,6 +66,7 @@ function applyAccount(account) {
   }
   showSignedIn('Signed in as ' + account.username);
   if (gate) gate.hidden = true;
+  if (actions) actions.hidden = true;
   window.dispatchEvent(new CustomEvent('goodblox-account', { detail: account }));
 }
 
@@ -89,6 +95,7 @@ function applyGuest() {
   if (uploadStatus) uploadStatus.textContent = 'Sign in with a GoodBlox account to upload games.';
   showSignedIn('Playing as ' + username + ' (Guest)');
   if (gate) gate.hidden = true;
+  if (actions) actions.hidden = true;
   status('');
   window.dispatchEvent(new CustomEvent('goodblox-guest', {
     detail: { guest: true, username }
@@ -104,12 +111,21 @@ async function checkSession() {
     const data = await response.json().catch(() => ({}));
     if (response.ok && data.authenticated && data.username) {
       applyAccount(data);
-    } else if (gate) {
-      gate.hidden = false;
+    } else {
+      if (gate) gate.hidden = true;
+      if (actions) actions.hidden = false;
+      for (const id of ['uploadGameTitle', 'uploadGameFile', 'uploadGameButton']) {
+        const control = $(id); if (control) control.disabled = true;
+      }
+      showSignedIn('Not signed in. Log in or continue as a guest.');
     }
   } catch (_) {
-    if (gate) gate.hidden = false;
-    status('Could not contact GoodBlox. Check your connection and try again.');
+    if (gate) gate.hidden = true;
+    if (actions) actions.hidden = false;
+    for (const id of ['uploadGameTitle', 'uploadGameFile', 'uploadGameButton']) {
+      const control = $(id); if (control) control.disabled = true;
+    }
+    showSignedIn('Could not check sign-in. You can still continue as a guest.');
   } finally {
     sessionCheckFinished = true;
   }
@@ -189,14 +205,22 @@ form?.addEventListener('submit', async event => {
   }
 });
 
-$('guestModeButton')?.addEventListener('click', () => {
+function startGuestMode() {
   // Do not allow guest mode to race a still-pending session check.
   if (!sessionCheckFinished) {
-    status('Checking your GoodBlox session. Please try Guest Mode again in a moment.');
+    status('Checking your GoodBlox session. Please try again in a moment.');
     return;
   }
   applyGuest();
+}
+
+openLoginButton?.addEventListener('click', () => {
+  if (gate) gate.hidden = false;
+  status('');
+  $('accountUsername')?.focus();
 });
+closeLoginButton?.addEventListener('click', () => { if (gate) gate.hidden = true; });
+quickGuestButton?.addEventListener('click', startGuestMode);
 
 $('gameSignOut')?.addEventListener('click', async () => {
   if (window.GB_GUEST?.guest) {
