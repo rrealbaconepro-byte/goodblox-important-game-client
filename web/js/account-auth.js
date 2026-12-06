@@ -1,7 +1,6 @@
 /* GoodBlox account login + HttpOnly shared session cookie.
- * Firebase custom-token exchange runs in the browser SDK, using the same
- * Firebase config as the rest of the game client. The server never needs
- * FIREBASE_WEB_API_KEY for this login flow.
+ * Guest Mode is local and temporary: it does not create a Firebase account,
+ * issue a session cookie, or grant registered-account permissions.
  */
 import {
   getAuth,
@@ -14,12 +13,14 @@ import {
 const $ = id => document.getElementById(id);
 const gate = $('accountGate');
 const form = $('accountLoginForm');
+const guestButton = $('guestModeButton');
 const status = message => {
   const el = $('accountLoginStatus');
   if (el) el.textContent = message || '';
 };
 
 let firebaseAuth = null;
+let guestModeActive = false;
 
 function getFirebaseAuth() {
   if (firebaseAuth) return firebaseAuth;
@@ -29,32 +30,78 @@ function getFirebaseAuth() {
   return firebaseAuth;
 }
 
-function applyAccount(account) {
-  window.GB_ACCOUNT = account;
+function setPlayerName(username) {
   if (window.RBLXplayer) {
-    window.RBLXplayer.name = account.username;
-    if (account.avatar && typeof account.avatar === 'object') {
-      window.RBLXplayer.colors = {
-        ...window.RBLXplayer.colors,
-        ...(account.avatar.colors || {})
-      };
-      window.RBLXplayer.face = account.avatar.face || null;
-      window.RBLXplayer.tshirt = account.avatar.tshirt || null;
-    }
+    window.RBLXplayer.name = username;
     try {
       localStorage.setItem('RBLXstartpage', JSON.stringify(window.RBLXplayer));
     } catch (_) {}
-    if (typeof window.RBLXrefreshAvatar === 'function') window.RBLXrefreshAvatar();
+    if (typeof window.RBLXrefreshAvatar === 'function') {
+      window.RBLXrefreshAvatar();
+    }
   }
   const name = $('userName');
   if (name) {
-    name.value = account.username;
+    name.value = username;
     name.disabled = true;
   }
+}
+
+function applyAccount(account) {
+  guestModeActive = false;
+  window.GB_GUEST = null;
+  window.GB_ACCOUNT = account;
+
+  if (account.avatar && typeof account.avatar === 'object' && window.RBLXplayer) {
+    window.RBLXplayer.colors = {
+      ...window.RBLXplayer.colors,
+      ...(account.avatar.colors || {})
+    };
+    window.RBLXplayer.face = account.avatar.face || null;
+    window.RBLXplayer.tshirt = account.avatar.tshirt || null;
+  }
+
+  setPlayerName(account.username);
+
   const signedIn = $('gameSignedIn');
   if (signedIn) signedIn.textContent = 'Signed in as ' + account.username;
+
+  const signOutButton = $('gameSignOut');
+  if (signOutButton) {
+    signOutButton.hidden = false;
+    signOutButton.textContent = 'Sign Out';
+  }
+
   if (gate) gate.hidden = true;
   window.dispatchEvent(new CustomEvent('goodblox-account', { detail: account }));
+}
+
+function enterGuestMode() {
+  // A four-digit value from 1000 through 9999, generated only for this visit.
+  const username = 'Guest ' + String(Math.floor(1000 + Math.random() * 9000));
+
+  guestModeActive = true;
+  window.GB_ACCOUNT = null;
+  window.GB_GUEST = { guest: true, username };
+
+  setPlayerName(username);
+
+  const signedIn = $('gameSignedIn');
+  if (signedIn) signedIn.textContent = 'Playing as ' + username;
+
+  const signOutButton = $('gameSignOut');
+  if (signOutButton) {
+    signOutButton.hidden = false;
+    signOutButton.textContent = 'Exit Guest Mode';
+  }
+
+  // Tell other client modules this is a guest, not a registered account.
+  window.dispatchEvent(new CustomEvent('goodblox-guest', {
+    detail: { guest: true, username }
+  }));
+
+  if (gate) gate.hidden = true;
+  status('');
 }
 
 async function checkSession() {
@@ -66,14 +113,20 @@ async function checkSession() {
     const data = await response.json().catch(() => ({}));
     if (response.ok && data.authenticated && data.username) {
       applyAccount(data);
-    } else if (gate) {
+    } else if (gate && !guestModeActive) {
       gate.hidden = false;
     }
   } catch (_) {
-    if (gate) gate.hidden = false;
+    if (gate && !guestModeActive) gate.hidden = false;
     status('Could not contact GoodBlox. Check your connection and try again.');
   }
 }
+
+guestButton?.addEventListener('click', event => {
+  event.preventDefault();
+  if (guestButton.disabled) return;
+  enterGuestMode();
+});
 
 form?.addEventListener('submit', async event => {
   event.preventDefault();
@@ -92,11 +145,11 @@ form?.addEventListener('submit', async event => {
     button.disabled = true;
     button.textContent = 'Logging in…';
   }
+  if (guestButton) guestButton.disabled = true;
   status('');
 
   let auth = null;
   try {
-    // Ask the main GoodBlox website to verify the username/password.
     const loginResponse = await fetch('/api/auth/login', {
       method: 'POST',
       credentials: 'same-origin',
@@ -109,14 +162,11 @@ form?.addEventListener('submit', async event => {
       throw new Error(loginData.error || 'GoodBlox could not verify this login.');
     }
 
-    // Exchange the custom token with the Firebase Web SDK, using the exact
-    // app configuration initialized by web/index.html.
     auth = getFirebaseAuth();
     await setPersistence(auth, inMemoryPersistence);
     const credential = await signInWithCustomToken(auth, loginData.customToken);
     const idToken = await credential.user.getIdToken(true);
 
-    // The server verifies this ID token and sets the HttpOnly shared cookie.
     const sessionResponse = await fetch('/api/auth/session', {
       method: 'POST',
       credentials: 'same-origin',
@@ -129,7 +179,7 @@ form?.addEventListener('submit', async event => {
       throw new Error(sessionData.error || 'GoodBlox could not create your game session.');
     }
 
-    passwordInput.value = '';
+    if (passwordInput) passwordInput.value = '';
     applyAccount(sessionData);
   } catch (error) {
     const code = String(error?.code || '');
@@ -143,8 +193,6 @@ form?.addEventListener('submit', async event => {
     }
     status(message);
   } finally {
-    // The browser only needs the ID token for the cookie exchange. Do not
-    // leave a second persistent Firebase login in browser storage.
     if (auth && auth.currentUser) {
       try { await signOut(auth); } catch (_) {}
     }
@@ -152,10 +200,17 @@ form?.addEventListener('submit', async event => {
       button.disabled = false;
       button.textContent = 'Log In';
     }
+    if (guestButton) guestButton.disabled = false;
   }
 });
 
 $('gameSignOut')?.addEventListener('click', async () => {
+  // Guest sessions are intentionally temporary and have no server cookie.
+  if (guestModeActive || window.GB_GUEST?.guest) {
+    window.location.reload();
+    return;
+  }
+
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
@@ -167,5 +222,5 @@ $('gameSignOut')?.addEventListener('click', async () => {
   }
 });
 
-// The gate stays visible until the server confirms the HttpOnly session cookie.
+// Keep the gate visible until the server confirms the HttpOnly session cookie.
 checkSession();
