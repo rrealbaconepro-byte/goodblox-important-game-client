@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+p<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -332,32 +332,8 @@ input{cursor:text}
 <script src="js/version.js"></script>
 <!-- Mobile controls run after main.js has created window.RBLXkeys. -->
 <script src="js/mobile-controls.js"></script>
-<!-- Firebase Web SDK initialization for the GoodBlox game client. -->
-<script type="module">
-  import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-  import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
-
-  const firebaseConfig = {
-    apiKey: "AIzaSyASPTQnqzLceSVjwJcJnQ6b7xglcTMf9v4",
-    authDomain: "goodblox-7f743.firebaseapp.com",
-    projectId: "goodblox-7f743",
-    storageBucket: "goodblox-7f743.firebasestorage.app",
-    messagingSenderId: "169203662686",
-    appId: "1:169203662686:web:652be6d99dcc89cfc299cf",
-    measurementId: "G-3TBS3REELE"
-  };
-
-  // Reuse the default app if another game-client module initialized it first.
-  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  window.goodbloxFirebaseApp = app;
-
-  // Analytics is optional; login must still work if analytics is unavailable.
-  try {
-    window.goodbloxFirebaseAnalytics = getAnalytics(app);
-  } catch (error) {
-    console.warn("[firebase] Analytics unavailable:", error?.message || error);
-  }
-</script>
+<!-- Firebase initialization is external so the site's CSP allows it. -->
+<script type="module" src="js/firebase-init.js"></script>
 <script type="module" src="js/account-auth.js"></script>
 <script type="module" src="js/firebase-games.js"></script>
 </body>
