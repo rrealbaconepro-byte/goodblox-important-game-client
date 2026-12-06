@@ -6,7 +6,7 @@
      own origin, the Goodblox Render service, and the Goodblox custom domain.
      The multiplayer relay must be served by the Render service at /rooms
      and /play. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' wss://play.goodblox.xyz.ci https://play.goodblox.xyz.ci https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, with your GoodBlox account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -51,6 +51,14 @@ canvas.viewport{display:block;width:100%;height:100%}
 @keyframes pblide{from{transform:translateX(-60%)}to{transform:translateX(160%)}}
 #accountGate{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;background:rgba(8,20,34,.78);backdrop-filter:blur(5px)}
 #accountGate[hidden]{display:none}
+.gateHeading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#accountGate .gateClose{flex:0 0 auto;padding:2px 9px;background:#e8eef5;color:#345;border-color:#a4b2c0;font-size:20px}
+.accountActionButtons{display:flex;gap:8px;flex-wrap:wrap;margin:7px 0}
+.accountActionButtons[hidden]{display:none}
+.accountActionButtons button{padding:7px 12px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;font-weight:bold;cursor:pointer}
+#accountGuestQuickButton{background:linear-gradient(#fdfdfd,#dde6f0);border-color:#a4b2c0;color:#345}
+
+#accountGate[hidden]{display:none}
 #accountGate .gateCard{width:min(390px,100%);box-sizing:border-box;padding:22px;background:linear-gradient(#fff,#e8eef5);border:1px solid #8fa3b6;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#29445e}
 #accountGate h2{margin:0 0 6px;font-size:22px;color:#29445e}
 #accountGate p{font-size:12px;line-height:1.5;color:#58718a}
@@ -59,16 +67,12 @@ canvas.viewport{display:block;width:100%;height:100%}
 #accountGate button:disabled{opacity:.6;cursor:wait}
 #accountGate .gateActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 #accountGate .gateActions button{flex:1 1 120px}
-#accountGate #guestModeButton{background:linear-gradient(#fdfdfd,#dde6f0);border-color:#a4b2c0;color:#345}
 #accountLoginStatus{min-height:18px;color:#9b2c25;font-size:12px;margin-top:8px}
 #login{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;z-index:100;background:url('content/sky/null_plainsky512_up.jpg') center/cover,#18354f}
 #login .inner{margin:32px auto 56px;max-width:560px;width:92%;background:linear-gradient(#fdfdfd,#e8eef5);border:1px solid #8fa3b6;padding:20px 26px;box-shadow:0 6px 24px rgba(0,0,0,.6)}
 .titlelogo{font-weight:700;letter-spacing:1px;color:#e4443c;font-size:30px}
 .subtitle{color:#425d75;font-size:12px;margin-top:2px}
-.browseHeading{margin-top:12px;font-size:13px;font-weight:bold;color:#29445e}
-#changeCharacterButton{display:block;width:100%;margin:5px 0 8px;padding:8px 10px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;font: bold 12px 'Segoe UI',sans-serif;cursor:pointer}
-#changeCharacterButton:hover{filter:brightness(1.04)}
-.placeList{margin-top:6px;max-height:36vh;overflow:auto;border:1px solid #b3c1cf;background:#fff}
+.placeList{margin-top:14px;max-height:36vh;overflow:auto;border:1px solid #b3c1cf;background:#fff}
 #webglWarn{display:none;margin-top:12px;padding:9px 11px;border:1px solid #c46a5a;background:#fdecea;color:#7a2018;font-size:12px;line-height:1.55}
 #webglWarn b{display:block;font-size:13px;margin-bottom:2px}
 #webglWarn code{font-size:11px;background:#f6d7d2;padding:0 3px}
@@ -178,13 +182,6 @@ input{cursor:text}
 .sbInfo{min-width:0;flex:1}
 .sbInfo b{display:block;font-size:12.5px;color:#24405c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sbInfo span{font-size:11px;color:#567}
-.sbRoster{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
-.sbMember{display:inline-flex;align-items:center;gap:4px;padding:2px 5px;background:#f4f7fa;border:1px solid #d3dce5}
-.sbMember small{font-size:10px;color:#425d75}
-.miniAvatar{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:13px;height:17px;vertical-align:middle}
-.miniAvatarHead{display:block;width:8px;height:7px;border:1px solid #555}
-.miniAvatarTorso{display:block;width:11px;height:8px;border:1px solid #555}
-
 .sbEmpty{padding:14px 10px;font-size:12px;color:#567;text-align:center}
 .lobbyPlayers{border:1px solid #b3c1cf;background:#fff;margin:6px 0;max-height:200px;overflow:auto}
 .lobbyPlayer{padding:6px 9px;border-bottom:1px solid #e3e9ef;font-size:12px;color:#24405c}
@@ -242,13 +239,17 @@ input{cursor:text}
       <div id="webglWarnDetail" style="margin-top:3px;font-size:11px"></div>
       <button type="button" id="webglRetry">Reload and check again</button>
     </div>
-    <div class="browseHeading">Browse</div>
-    <button type="button" id="changeCharacterButton">Change Character</button>
+    <div style="font-weight:bold;color:#425d75;margin:10px 0 4px">Browse</div>
     <div class="placeList" id="placeList"><div class="pl" style="pointer-events:none;color:#778">Loading place list…</div></div>
+    <button type="button" id="changeCharacterButton" class="tshirtBtn" style="display:block;margin:7px 0 10px">Change Character</button>
     <input type="file" id="openFile" accept=".rbxl,.rbxlx,.rbxm,.xml">
     <section id="communityGameLibrary" style="margin:12px 0;padding:10px;border:1px solid #9aabba;background:#eef3f8;text-align:left">
       <b>Community Games</b>
       <div id="gameSignedIn" class="cfgHint">Checking sign-in…</div>
+      <div id="accountActionButtons" class="accountActionButtons" hidden>
+        <button type="button" id="accountLoginOpenButton">Log In</button>
+        <button type="button" id="accountGuestQuickButton">Continue as Guest</button>
+      </div>
       <button type="button" id="gameSignOut" hidden>Sign out</button>
       <input id="uploadGameTitle" maxlength="60" placeholder="Game title" style="display:block;margin:6px 0;width:100%;box-sizing:border-box">
       <input type="file" id="uploadGameFile" accept=".rbxlx,.xml">
@@ -258,12 +259,12 @@ input{cursor:text}
       <div id="communityGames" aria-live="polite" class="cfgHint">Loading community games…</div>
     </section>
     <div class="cfgHint">Opening a place runs its embedded scripts. Only open files you trust.</div>
-    <div class="avatarCfg" id="avatarCustomization">
+    <div class="avatarCfg">
       <div class="cfgRow"><label for="userName">GoodBlox Username:</label><input id="userName" maxlength="20" spellcheck="false" placeholder="Sign in required" disabled title="Your GoodBlox username is linked to your account and cannot be changed here."></div>
       <div class="cfgHint">Your username is linked to your GoodBlox account and cannot be changed in the game client. Customize the avatar below.</div>
-      <div class="partTabsRow"><div class="partTabs" id="bodyPartTabs"></div><button type="button" id="bodyReset" class="tshirtBtn" title="Restore the shipped avatar: Player1, Bright blue torso, Bright yellow head/arms, Br. yellowish green legs.">Reset Avatar</button></div>
+      <div class="partTabsRow"><div class="partTabs" id="bodyPartTabs"></div><button type="button" id="bodyReset" class="tshirtBtn" title="Restore the GoodBlox default avatar: white head, black shirt and black pants.">Reset Avatar</button></div>
       <div class="swatches" id="bodySwatches"></div>
-      <div class="cfgHint" id="bodyCfgHint">Pick a body part, then a brick color applied to your character on join.</div>
+      <div class="cfgHint" id="bodyCfgHint">Pick a body part, then a brick color. Registered account changes are saved to your GoodBlox account.</div>
       <div class="avatarRow"><span class="avatarLabel">Face:</span><span class="cfgHint">Classic + Homestead winners</span></div>
       <div class="avatarShelf" id="faceShelf" aria-label="Face inventory"></div>
       <div class="avatarRow"><span class="avatarLabel">T-Shirt:</span><span class="cfgHint">All free click to wear</span></div>
@@ -276,9 +277,9 @@ input{cursor:text}
     <img class="dlCta" id="downloadCta" src="images/download.png" alt="FREE - Download and Play!" title="FREE - Download and Play!">
   </div>
 </div>
-<div id="accountGate" role="dialog" aria-modal="true" aria-labelledby="accountGateTitle">
+<div id="accountGate" hidden role="dialog" aria-modal="true" aria-labelledby="accountGateTitle">
   <form class="gateCard" id="accountLoginForm">
-    <h2 id="accountGateTitle">Log in to GoodBlox</h2>
+    <div class="gateHeading"><h2 id="accountGateTitle">Log in to GoodBlox</h2><button type="button" id="accountLoginCloseButton" class="gateClose" aria-label="Close login">×</button></div>
     <p>Use the same username and password you use on <b>goodblox.xyz.ci</b>. Your username is fixed to your GoodBlox account.</p>
     <label for="accountUsername">GoodBlox Username</label>
     <input id="accountUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" required>
@@ -286,7 +287,6 @@ input{cursor:text}
     <input id="accountPassword" name="password" type="password" autocomplete="current-password" maxlength="256" required>
     <div class="gateActions">
       <button id="accountLoginButton" type="submit">Log In</button>
-      <button id="guestModeButton" type="button">Guest Mode</button>
     </div>
     <div id="accountLoginStatus" role="status" aria-live="polite"></div>
   </form>
