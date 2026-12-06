@@ -1,5 +1,4 @@
-GOODBLOX SERVER.JS PATCH
-========================
+'use strict';
 
 This patch removes the failing server-side Firebase API-key exchange and fixes
 one Firestore composite-index requirement. Keep your existing server.js and
