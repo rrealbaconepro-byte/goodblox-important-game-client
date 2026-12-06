@@ -610,25 +610,57 @@
 
   /* ---------------------- direct game links ---------------------- */
   function autoLaunchFromUrl() {
-    if (state.ws || state.session) return;
+    if (state.ws || state.session || state.autoLaunchStarted) return;
     var params = new URLSearchParams(window.location.search);
     var gameId = params.get('game');
     var place = params.get('place');
-    if (!gameId || !place) return;
+    if (!gameId) return;
 
     // account-auth.js dispatches this after /api/auth/me succeeds or after login.
     if (!(window.GB_ACCOUNT && window.GB_ACCOUNT.username) &&
         !(window.GB_GUEST && window.GB_GUEST.guest)) return;
 
-    state.place = String(place).slice(0, 80);
     state.gameId = String(gameId).slice(0, 100);
     state.onSolo = null;
     state.browsing = false;
     var roomId = params.get('room');
+
+    function launchWithPlace(placeName) {
+      state.place = String(placeName || '').slice(0, 80);
+      if (!state.place) throw new Error('This game has no valid place name.');
+      state.autoLaunchStarted = true;
+      state.autoLaunchAttempts++;
+      var started = roomId ? connect('join', roomId) : connect('host');
+      if (!started) state.autoLaunchStarted = false;
+    }
+
+    // Older website links pass only ?game=<id>. Resolve the title from the
+    // game service before opening the relay; newer links may include ?place=.
+    if (place) {
+      launchWithPlace(place);
+      return;
+    }
+
     state.autoLaunchStarted = true;
-    state.autoLaunchAttempts++;
-    var started = roomId ? connect('join', roomId) : connect('host');
-    if (!started) state.autoLaunchStarted = false;
+    fetch('/api/games/' + encodeURIComponent(state.gameId), {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    })
+      .then(function (response) {
+        if (!response.ok) throw new Error('Could not find this game (HTTP ' + response.status + ').');
+        return response.json();
+      })
+      .then(function (game) {
+        if (!game || !game.title) throw new Error('The game service returned no game title.');
+        state.autoLaunchStarted = false;
+        launchWithPlace(game.title);
+      })
+      .catch(function (error) {
+        state.autoLaunchStarted = false;
+        console.error('[multiplayer] direct game link failed:', error);
+        var status = $('sbStatus');
+        if (status) setText(status, error && error.message ? error.message : 'Could not open this game.');
+      });
   }
 
   window.addEventListener('goodblox-account', autoLaunchFromUrl);
