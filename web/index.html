@@ -36,6 +36,7 @@
 }
 </script>
 <style>
+html.gb-quickplay #login{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;background:#7b9db7;font-family:'Comic Sans MS','Comic Sans','Segoe UI',sans-serif}
 body{color:#111}
 .subtitle,.tip,.cfgRow label,.avatarLabel,.cfgHint,#openFile,.pl,.chatLine,.tool span,#chatLog{font-weight:normal}
@@ -209,6 +210,7 @@ input{cursor:text}
 
 </style>
 </head>
+<script>(function(){try{var q=new URLSearchParams(location.search);if(q.has("game")||q.get("action")==="quickplay")document.documentElement.classList.add("gb-quickplay");}catch(e){}})();</script>
 <body>
 <div id="startupLoading" role="status" aria-live="polite">
   <div class="startupCard">
