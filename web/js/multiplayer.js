@@ -57,7 +57,18 @@
     var name = window.RBLXnamepolicy
       ? window.RBLXnamepolicy.clean(p.name, 'Player')
       : p.name.slice(0, 40);
-    return { id: p.id, name: name, host: p.host === true };
+    var avatar = null;
+    if (p.avatar && typeof p.avatar === 'object') {
+      var colors = {};
+      for (var key of ['head', 'torso', 'arms', 'legs']) {
+        var n = Number(p.avatar.colors && p.avatar.colors[key]);
+        if (Number.isInteger(n) && n >= 0 && n <= 255) colors[key] = n;
+      }
+      var face = typeof p.avatar.face === 'string' && /^content\/[A-Za-z0-9_./-]+$/.test(p.avatar.face) && !p.avatar.face.includes('..') ? p.avatar.face : null;
+      var tshirt = typeof p.avatar.tshirt === 'string' && /^content\/[A-Za-z0-9_./-]+$/.test(p.avatar.tshirt) && !p.avatar.tshirt.includes('..') ? p.avatar.tshirt : null;
+      avatar = { colors: colors, face: face, tshirt: tshirt };
+    }
+    return { id: p.id, name: name, host: p.host === true, avatar: avatar };
   }
 
   function cleanPlayers(list) {
@@ -197,6 +208,30 @@
       });
   }
 
+  var AVATAR_COLORS = {
+    1:'#f2f3f2',18:'#cc8e68',21:'#c4281b',23:'#0d69ab',24:'#f5cd2f',26:'#1b2a34',
+    27:'#6d6e6c',28:'#287f46',37:'#4b974a',45:'#b4d2e3',102:'#6e99c9',105:'#e29b3f',
+    106:'#da8540',110:'#435493',119:'#a4bd46',123:'#d36f4c',154:'#7b2e2f',
+    192:'#694027',194:'#a3a2a4',195:'#4667a4',208:'#e5e4de',217:'#7c5c45',221:'#cd6298',226:'#fdea8c'
+  };
+  function colorFor(id, fallback) { return AVATAR_COLORS[Number(id)] || fallback; }
+  function appendAvatar(parent, avatar) {
+    var figure = document.createElement('span');
+    figure.className = 'miniAvatar';
+    var head = document.createElement('i');
+    var torso = document.createElement('i');
+    head.className = 'miniAvatarHead';
+    torso.className = 'miniAvatarTorso';
+    var colors = avatar && avatar.colors || {};
+    head.style.background = colorFor(colors.head, '#f2f3f2');
+    torso.style.background = colorFor(colors.torso, '#1b2a34');
+    if (avatar && avatar.face) head.style.backgroundImage = 'url("' + avatar.face + '")';
+    if (avatar && avatar.tshirt) torso.style.backgroundImage = 'url("' + avatar.tshirt + '")';
+    head.style.backgroundSize = torso.style.backgroundSize = 'cover';
+    figure.append(head, torso);
+    parent.appendChild(figure);
+  }
+
   function renderRooms(rooms) {
     els.sbList.innerHTML = '';
     var shown = 0;
@@ -220,6 +255,21 @@
       meta.textContent = players + '/' + max + ' players';
       info.appendChild(name);
       info.appendChild(meta);
+      var roster = document.createElement('div');
+      roster.className = 'sbRoster';
+      var members = Array.isArray(room.roster) ? room.roster.slice(0, 16) : [];
+      for (var ri = 0; ri < members.length; ri++) {
+        var member = members[ri];
+        if (!member || typeof member.name !== 'string') continue;
+        var chip = document.createElement('span');
+        chip.className = 'sbMember';
+        appendAvatar(chip, member.avatar);
+        var memberName = document.createElement('small');
+        memberName.textContent = member.name;
+        chip.appendChild(memberName);
+        roster.appendChild(chip);
+      }
+      if (members.length) info.appendChild(roster);
 
       var join = document.createElement('button');
       join.type = 'button';
@@ -377,6 +427,14 @@
         onHostChanged: null,
         onClose: null
       };
+      if (!state.playCounted && relayGameId) {
+        state.playCounted = true;
+        fetch('/api/games/' + encodeURIComponent(relayGameId) + '/play', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store'
+        }).catch(function (err) {
+          console.warn('[multiplayer] play count could not be saved:', err);
+        });
+      }
       state.session.send = function (data) {
         if (!state.ws || state.ws.readyState !== 1) return false;
         try {
@@ -522,6 +580,7 @@
       var player = session.players[j];
       var row = document.createElement('div');
       row.className = 'lobbyPlayer';
+      appendAvatar(row, player.avatar);
       var name = document.createElement('b');
       name.textContent = player.name;
       row.appendChild(name);
