@@ -372,6 +372,10 @@ async function joinPlace(name, providedText, netOpts){
       netgame.start();
     }
 
+    const quickPlayStartedAt = Number(window.__gbQuickPlayStartedAt || 0);
+    const quickPlayRemaining = quickPlayStartedAt ? Math.max(0, 4000 - (Date.now() - quickPlayStartedAt)) : 0;
+    if (quickPlayRemaining) await new Promise(resolve => setTimeout(resolve, quickPlayRemaining));
+    window.__gbQuickPlayStartedAt = 0;
     document.getElementById('loadingBar').style.display='none';
     ui.showInGameHUD();
     if (headlessHost){
