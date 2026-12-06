@@ -77,7 +77,8 @@ function roster(room) {
   return Array.from(room.players.values(), player => ({
     id: player.id,
     name: player.name,
-    host: player.id === room.hostId
+    host: player.id === room.hostId,
+    avatar: player.avatar || null
   }));
 }
 
@@ -135,7 +136,8 @@ function fail(ws, code, message) {
 function createRoom(ws, params) {
   const place = clean(params.get('place'), MAX_PLACE);
   const gameId = clean(params.get('gameId') || place, 80);
-  const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
+  const identity = ws.gbIdentity || {};
+  const name = clean(identity.name || params.get('name') || 'Player', MAX_NAME) || 'Player';
 
   if (!place) return fail(ws, 'INVALID_PLACE', 'A place name is required.');
   if (rooms.size >= MAX_ROOMS) return fail(ws, 'SERVER_FULL', 'The room directory is full.');
@@ -149,7 +151,7 @@ function createRoom(ws, params) {
     createdAt: Date.now()
   };
 
-  const player = { id: room.hostId, name, ws, room };
+  const player = { id: room.hostId, name, ws, room, uid: identity.uid || null, avatar: identity.avatar || null };
   room.players.set(player.id, player);
   rooms.set(room.id, room);
   clients.set(ws, player);
@@ -171,7 +173,8 @@ function joinRoom(ws, params) {
   const place = clean(params.get('place'), MAX_PLACE);
   const gameId = clean(params.get('gameId') || place, 80);
   const roomId = clean(params.get('room'), 64);
-  const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
+  const identity = ws.gbIdentity || {};
+  const name = clean(identity.name || params.get('name') || 'Player', MAX_NAME) || 'Player';
 
   if (!place || !roomId) return fail(ws, 'INVALID_REQUEST', 'Place and room are required.');
 
@@ -183,7 +186,7 @@ function joinRoom(ws, params) {
     return fail(ws, 'ROOM_FULL', 'That room is full.');
   }
 
-  const player = { id: crypto.randomUUID(), name, ws, room };
+  const player = { id: crypto.randomUUID(), name, ws, room, uid: identity.uid || null, avatar: identity.avatar || null };
   room.players.set(player.id, player);
 
   clients.set(ws, player);
@@ -551,6 +554,40 @@ async function requireUser(req, res, next) {
   }
 }
 
+async function socketIdentity(req, fallbackName) {
+  const decoded = await verifySession(req);
+  if (!decoded) {
+    return { uid: null, name: clean(fallbackName || 'Guest', MAX_NAME) || 'Guest', avatar: null };
+  }
+  const profile = await profileForUid(decoded.uid);
+  if (profile.isBanned === true) throw new Error('This GoodBlox account is restricted.');
+  return {
+    uid: decoded.uid,
+    name: clean(profile.username || profile.characterName || decoded.name || fallbackName || 'Player', MAX_NAME) || 'Player',
+    avatar: sanitizeAvatar(profile.avatar)
+  };
+}
+
+async function validateSocketGame(gameId, place, identity) {
+  if (gameId.startsWith('builtin:') || readBuiltInGameNames().includes(gameId)) {
+    const title = clean(gameId.startsWith('builtin:') ? gameId.slice(8) : gameId, MAX_PLACE);
+    if (!title || !readBuiltInGameNames().includes(title) || title !== place) {
+      throw new Error('That GoodBlox game does not exist.');
+    }
+    return { title, ownerUid: null, visibility: 'public' };
+  }
+  if (!firebaseReady) throw new Error('The game library is unavailable.');
+  const doc = await firestore.collection('Games').doc(gameId).get();
+  if (!doc.exists) throw new Error('That game does not exist.');
+  const game = doc.data();
+  const title = clean(game.title || '', MAX_PLACE);
+  if (!title || title !== place) throw new Error('The game link does not match this game.');
+  if ((game.visibility || 'public') === 'private' && (!identity.uid || identity.uid !== game.ownerUid)) {
+    throw new Error('This game is private.');
+  }
+  return { title, ownerUid: game.ownerUid || null, visibility: game.visibility || 'public' };
+}
+
 function timestampMillis(value) {
   return value && typeof value.toMillis === 'function' ? value.toMillis() : null;
 }
@@ -569,6 +606,48 @@ function readBuiltInGameNames() {
     return [];
   }
 }
+
+app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.file) return res.status(400).json({ error: 'Choose an XML .rbxlx place file.' });
+  const title = clean(req.body.title || path.basename(req.file.originalname || 'Untitled place', path.extname(req.file.originalname || '')), 60);
+  if (!title) return res.status(400).json({ error: 'Enter a game title.' });
+  const original = String(req.file.originalname || 'game.rbxlx').slice(0, 120);
+  const ext = path.extname(original).toLowerCase();
+  const header = req.file.buffer.subarray(0, 4096).toString('utf8');
+  if (!['.rbxlx', '.xml'].includes(ext) || !/<roblox\b/i.test(header)) {
+    return res.status(415).json({ error: 'Uploads must be valid XML .rbxlx or .xml place files.' });
+  }
+  if (req.file.size > 32 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Game files must be 32 MB or smaller.' });
+  }
+  const id = crypto.randomUUID();
+  const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
+  try {
+    await bucket.file(storagePath).save(req.file.buffer, {
+      resumable: false,
+      metadata: { contentType: 'application/xml', cacheControl: 'private, no-store' }
+    });
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    await firestore.collection('Games').doc(id).set({
+      title,
+      description: '',
+      ownerUid: req.user.uid,
+      ownerName: clean(req.user.name || 'Player', 40),
+      visibility: 'public',
+      storagePath,
+      size: req.file.size,
+      playedCount: 0,
+      createdAt: now,
+      updatedAt: now
+    });
+    return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, visibility: 'public' });
+  } catch (error) {
+    await bucket.file(storagePath).delete({ ignoreNotFound: true }).catch(() => {});
+    console.error('[games] upload failed:', error.message);
+    return res.status(500).json({ error: 'Could not upload this game.' });
+  }
+});
 
 app.get('/api/games', async (req, res) => {
   if (!firebaseReady) return res.status(503).json({ error: 'Game library is not configured.' });
@@ -677,6 +756,42 @@ app.get('/api/games/:id', async (req, res) => {
   } catch(e) { console.error('[games] detail:',e.message); res.status(500).json({error:'Could not load game.'}); }
 });
 
+const reportTimesByUid = new Map();
+app.post('/api/games/:id/report', requireUser, async (req, res) => {
+  const id = clean(req.params.id, 100);
+  const reason = clean(req.body.reason || '', 500);
+  if (!reason) return res.status(400).json({ error: 'Please include a short reason for the report.' });
+  const now = Date.now();
+  const recent = (reportTimesByUid.get(req.user.uid) || []).filter(time => now - time < 15 * 60 * 1000);
+  if (recent.length >= 5) return res.status(429).json({ error: 'You have sent too many reports. Try again later.' });
+  recent.push(now);
+  reportTimesByUid.set(req.user.uid, recent);
+  try {
+    let title = '';
+    if (id.startsWith('builtin:')) {
+      title = clean(id.slice(8), 80);
+      if (!readBuiltInGameNames().includes(title)) return res.status(404).json({ error: 'Game not found.' });
+    } else {
+      const game = await firestore.collection('Games').doc(id).get();
+      if (!game.exists) return res.status(404).json({ error: 'Game not found.' });
+      title = clean(game.data().title || 'Untitled place', 60);
+    }
+    await firestore.collection('GameReports').add({
+      gameId: id,
+      gameTitle: title,
+      reporterUid: req.user.uid,
+      reporterName: clean(req.user.name || 'Player', 40),
+      reason,
+      status: 'open',
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+    res.status(201).json({ ok: true });
+  } catch (error) {
+    console.error('[games] report failed:', error.message);
+    res.status(500).json({ error: 'Could not submit your report.' });
+  }
+});
+
 app.get('/api/my-games', requireUser, async (req, res) => {
   try {
     const snap = await firestore.collection('Games').where('ownerUid', '==', req.user.uid).get();
@@ -704,8 +819,8 @@ app.post('/api/games/:id/play', async (req, res) => {
   if (!firebaseReady) return res.status(503).json({ error: 'Game statistics are unavailable.' });
   const id = clean(req.params.id, 100);
   try {
-    if (id.startsWith('builtin:')) {
-      const name = clean(id.slice(8), 80);
+    if (id.startsWith('builtin:') || readBuiltInGameNames().includes(id)) {
+      const name = clean(id.startsWith('builtin:') ? id.slice(8) : id, 80);
       if (!readBuiltInGameNames().includes(name)) return res.status(404).json({ error: 'Game not found.' });
       await firestore.collection('GameStats').doc(name).set({
         playedCount: admin.firestore.FieldValue.increment(1),
@@ -714,7 +829,12 @@ app.post('/api/games/:id/play', async (req, res) => {
     } else {
       const ref = firestore.collection('Games').doc(id);
       const doc = await ref.get();
-      if (!doc.exists || (doc.data().visibility || 'public') !== 'public') return res.status(404).json({ error: 'Game not found.' });
+      if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+      const game = doc.data();
+      if ((game.visibility || 'public') === 'private') {
+        const identity = await verifySession(req);
+        if (!identity || identity.uid !== game.ownerUid) return res.status(404).json({ error: 'Game not found.' });
+      }
       await ref.update({ playedCount: admin.firestore.FieldValue.increment(1), lastPlayedAt: admin.firestore.FieldValue.serverTimestamp() });
     }
     res.set('Cache-Control', 'no-store').json({ ok: true });
@@ -881,24 +1001,31 @@ app.get('/health', (_req, res) => {
   });
 });
 
-app.get('/rooms', (req, res) => {
+app.get('/rooms', async (req, res) => {
   const place = clean(req.query.place || '', MAX_PLACE);
-  const gameId = clean(req.query.gameId || '', 100);
-  const list = [];
-  for (const room of rooms.values()) {
-    if (room.place !== place || !room.players.has(room.hostId)) continue;
-    if (gameId && room.gameId !== gameId) continue;
-    list.push({
-      id: room.id,
-      place: room.place,
-      gameId: room.gameId,
-      players: room.players.size,
-      max: ROOM_CAPACITY,
-      hostName: room.players.get(room.hostId).name
-    });
+  const gameId = clean(req.query.gameId || place, 100);
+  try {
+    const identity = await socketIdentity(req, 'Guest');
+    await validateSocketGame(gameId, place, identity);
+    const list = [];
+    for (const room of rooms.values()) {
+      if (room.place !== place || !room.players.has(room.hostId)) continue;
+      if (room.gameId !== gameId) continue;
+      list.push({
+        id: room.id,
+        place: room.place,
+        gameId: room.gameId,
+        players: room.players.size,
+        max: ROOM_CAPACITY,
+        hostName: room.players.get(room.hostId).name,
+        roster: roster(room)
+      });
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ v: 1, rooms: list });
+  } catch (error) {
+    res.status(404).json({ v: 1, rooms: [], error: error.message || 'Game not found.' });
   }
-  res.set('Cache-Control', 'no-store');
-  res.json({ v: 1, rooms: list });
 });
 
 app.use('/web', express.static(WEB_DIR, {
@@ -929,26 +1056,33 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
   wss.handleUpgrade(req, socket, head, ws => {
-    wss.emit('connection', ws, url);
+    wss.emit('connection', ws, url, req);
   });
 });
 
-wss.on('connection', (ws, url) => {
+wss.on('connection', async (ws, url, req) => {
   if (ws._socket && typeof ws._socket.setNoDelay === 'function') {
     ws._socket.setNoDelay(true);
   }
-  const mode = url.searchParams.get('mode');
-  if (mode === 'host') {
-    createRoom(ws, url.searchParams);
-  } else if (mode === 'join') {
-    joinRoom(ws, url.searchParams);
-  } else {
-    fail(ws, 'INVALID_MODE', 'Use host or join mode.');
-    return;
+  try {
+    const mode = url.searchParams.get('mode');
+    if (mode !== 'host' && mode !== 'join') {
+      return fail(ws, 'INVALID_MODE', 'Use host or join mode.');
+    }
+    const identity = await socketIdentity(req, url.searchParams.get('name'));
+    const gameId = clean(url.searchParams.get('gameId') || url.searchParams.get('place'), 100);
+    const place = clean(url.searchParams.get('place'), MAX_PLACE);
+    await validateSocketGame(gameId, place, identity);
+    ws.gbIdentity = identity;
+    if (mode === 'host') createRoom(ws, url.searchParams);
+    else joinRoom(ws, url.searchParams);
+    if (!clients.has(ws)) return;
+    ws.on('message', raw => handlePacket(ws, raw));
+    ws.on('close', () => leave(ws));
+    ws.on('error', () => leave(ws));
+  } catch (error) {
+    fail(ws, 'GAME_ACCESS_DENIED', error.message || 'Could not verify access to this game.');
   }
-  ws.on('message', raw => handlePacket(ws, raw));
-  ws.on('close', () => leave(ws));
-  ws.on('error', () => leave(ws));
 });
 
 const heartbeat = setInterval(() => {
