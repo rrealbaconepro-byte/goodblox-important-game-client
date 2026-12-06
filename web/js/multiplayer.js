@@ -24,8 +24,7 @@
     connectTimer: null,
     leaving: false,
     headless: false,
-    autoLaunchStarted: false,
-    autoLaunchAttempts: 0
+    autoLaunchStarted: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -58,15 +57,16 @@
       ? window.RBLXnamepolicy.clean(p.name, 'Player')
       : p.name.slice(0, 40);
     var avatar = null;
-    if (p.avatar && typeof p.avatar === 'object') {
-      var colors = {};
-      for (var key of ['head', 'torso', 'arms', 'legs']) {
-        var n = Number(p.avatar.colors && p.avatar.colors[key]);
-        if (Number.isInteger(n) && n >= 0 && n <= 255) colors[key] = n;
-      }
-      var face = typeof p.avatar.face === 'string' && /^content\/[A-Za-z0-9_./-]+$/.test(p.avatar.face) && !p.avatar.face.includes('..') ? p.avatar.face : null;
-      var tshirt = typeof p.avatar.tshirt === 'string' && /^content\/[A-Za-z0-9_./-]+$/.test(p.avatar.tshirt) && !p.avatar.tshirt.includes('..') ? p.avatar.tshirt : null;
-      avatar = { colors: colors, face: face, tshirt: tshirt };
+    if (p.avatar && typeof p.avatar === 'object' && p.avatar.colors) {
+      var c = p.avatar.colors;
+      avatar = {
+        colors: {
+          head: Number(c.head) || 1, torso: Number(c.torso) || 26,
+          arms: Number(c.arms) || 26, legs: Number(c.legs) || 26
+        },
+        face: typeof p.avatar.face === 'string' ? p.avatar.face : null,
+        tshirt: typeof p.avatar.tshirt === 'string' ? p.avatar.tshirt : null
+      };
     }
     return { id: p.id, name: name, host: p.host === true, avatar: avatar };
   }
@@ -208,37 +208,12 @@
       });
   }
 
-  var AVATAR_COLORS = {
-    1:'#f2f3f2',18:'#cc8e68',21:'#c4281b',23:'#0d69ab',24:'#f5cd2f',26:'#1b2a34',
-    27:'#6d6e6c',28:'#287f46',37:'#4b974a',45:'#b4d2e3',102:'#6e99c9',105:'#e29b3f',
-    106:'#da8540',110:'#435493',119:'#a4bd46',123:'#d36f4c',154:'#7b2e2f',
-    192:'#694027',194:'#a3a2a4',195:'#4667a4',208:'#e5e4de',217:'#7c5c45',221:'#cd6298',226:'#fdea8c'
-  };
-  function colorFor(id, fallback) { return AVATAR_COLORS[Number(id)] || fallback; }
-  function appendAvatar(parent, avatar) {
-    var figure = document.createElement('span');
-    figure.className = 'miniAvatar';
-    var head = document.createElement('i');
-    var torso = document.createElement('i');
-    head.className = 'miniAvatarHead';
-    torso.className = 'miniAvatarTorso';
-    var colors = avatar && avatar.colors || {};
-    head.style.background = colorFor(colors.head, '#f2f3f2');
-    torso.style.background = colorFor(colors.torso, '#1b2a34');
-    if (avatar && avatar.face) head.style.backgroundImage = 'url("' + avatar.face + '")';
-    if (avatar && avatar.tshirt) torso.style.backgroundImage = 'url("' + avatar.tshirt + '")';
-    head.style.backgroundSize = torso.style.backgroundSize = 'cover';
-    figure.append(head, torso);
-    parent.appendChild(figure);
-  }
-
   function renderRooms(rooms) {
     els.sbList.innerHTML = '';
     var shown = 0;
     for (var i = 0; i < rooms.length; i++) {
       var room = rooms[i];
       if (!room || typeof room.id !== 'string' || room.place !== state.place) continue;
-      if (state.gameId && room.gameId !== state.gameId) continue;
       var players = Math.max(0, Math.min(16, Number(room.players) || 0));
       var max = Math.max(2, Math.min(16, Number(room.max) || 16));
 
@@ -255,21 +230,6 @@
       meta.textContent = players + '/' + max + ' players';
       info.appendChild(name);
       info.appendChild(meta);
-      var roster = document.createElement('div');
-      roster.className = 'sbRoster';
-      var members = Array.isArray(room.roster) ? room.roster.slice(0, 16) : [];
-      for (var ri = 0; ri < members.length; ri++) {
-        var member = members[ri];
-        if (!member || typeof member.name !== 'string') continue;
-        var chip = document.createElement('span');
-        chip.className = 'sbMember';
-        appendAvatar(chip, member.avatar);
-        var memberName = document.createElement('small');
-        memberName.textContent = member.name;
-        chip.appendChild(memberName);
-        roster.appendChild(chip);
-      }
-      if (members.length) info.appendChild(roster);
 
       var join = document.createElement('button');
       join.type = 'button';
@@ -309,7 +269,7 @@
     if (state.ws || state.session) return;
     var base = relayBase();
     if (!base) {
-      setStatus(els.sbStatus, 'Multiplayer is not configured in this build.');
+      setStatus(els.sbStatus, 'Multiplayer relay is not configured. Check js/netconfig.js.');
       return false;
     }
     state.mode = mode;
@@ -330,7 +290,7 @@
       ws = new WebSocket(url);
     } catch (_) {
       setStatus(els.sbStatus, 'Could not open the relay connection.');
-      return;
+      return false;
     }
     state.ws = ws;
     if (els.sbHost) els.sbHost.disabled = true;
@@ -355,12 +315,27 @@
       var message;
       try { message = JSON.parse(ev.data); } catch (_) { return; }
       if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+      if (message.t === 'error') {
+        var reason = String(message.message || message.code || 'The relay rejected the connection.');
+        if (state.autoLaunchStarted && !state.session && state.mode === 'join' &&
+            (message.code === 'ROOM_NOT_FOUND' || message.code === 'ROOM_FULL')) {
+          closeSocket();
+          state.mode = null;
+          setTimeout(function () {
+            if (!state.session && !state.ws) connect('host');
+          }, 120);
+          return;
+        }
+        setStatus(els.sbStatus, reason);
+        setStatus(els.lobbyStatus, reason);
+        return;
+      }
       handleMessage(message);
     };
 
     ws.onerror = function () {
       if (state.ws === ws && !state.session) {
-        setStatus(els.sbStatus, 'Could not reach the relay. Check the game-client server and try again.');
+        setStatus(els.sbStatus, 'Could not reach the GoodBlox relay. Check that the game-client server is running.');
       }
     };
 
@@ -381,11 +356,11 @@
           }
         }
       } else if (state.browsing) {
-        setStatus(els.sbStatus, 'The relay closed the connection. Try refreshing the server list.');
-      } else if (state.autoLaunchStarted && state.autoLaunchAttempts < 3 &&
-                 new URLSearchParams(window.location.search).has('game')) {
+        setStatus(els.sbStatus, 'The relay closed the connection. Refresh the server list and try again.');
+      } else if (state.autoLaunchStarted && !state.session) {
         state.autoLaunchStarted = false;
-        setTimeout(autoLaunchFromUrl, 1200);
+        show(els.roomLobby, true);
+        setStatus(els.lobbyStatus, 'Could not join automatically. Check the relay connection and retry.');
       }
     };
     return true;
@@ -395,16 +370,12 @@
     if (message.t === 'welcome') {
       if (state.session) return;
       var relayPlace = String(message.place || '');
-      var relayGameId = String(message.gameId || state.gameId || '');
-      if (state.gameId && relayGameId && relayGameId !== state.gameId) {
-        closeSocket();
-        setStatus(els.sbStatus, 'The relay returned a different game. Refresh the game page.');
-        return;
-      }
+      var directGameLink = new URLSearchParams(window.location.search).has('game');
       var welcomePlace = state.place && relayPlace === state.place
         ? state.place
-        : (knownPlace(state.place) ? String(state.place)
-          : (knownPlace(message.place) ? String(message.place) : ''));
+        : (directGameLink && state.place ? String(state.place)
+          : (knownPlace(state.place) ? String(state.place)
+            : (knownPlace(message.place) ? String(message.place) : '')));
       if (!welcomePlace) {
         closeSocket();
         if (state.browsing) setStatus(els.sbStatus, 'The relay sent an unknown place.');
@@ -417,7 +388,7 @@
       state.session = {
         room: String(message.room || '').slice(0, 64),
         place: welcomePlace,
-        gameId: relayGameId,
+        gameId: String(message.gameId || state.gameId || state.place || '').slice(0, 100),
         self: String(message.self || '').slice(0, 64),
         host: String(message.host || '').slice(0, 64),
         max: Math.max(2, Math.min(16, Number(message.max) || 16)),
@@ -427,14 +398,6 @@
         onHostChanged: null,
         onClose: null
       };
-      if (!state.playCounted && relayGameId) {
-        state.playCounted = true;
-        fetch('/api/games/' + encodeURIComponent(relayGameId) + '/play', {
-          method: 'POST', credentials: 'same-origin', cache: 'no-store'
-        }).catch(function (err) {
-          console.warn('[multiplayer] play count could not be saved:', err);
-        });
-      }
       state.session.send = function (data) {
         if (!state.ws || state.ws.readyState !== 1) return false;
         try {
@@ -466,6 +429,14 @@
       state.browsing = false;
       stopPoll();
 
+      // Count a visit only after the relay has accepted this player into a room.
+      if (!state.session.playCounted && state.session.gameId) {
+        state.session.playCounted = true;
+        fetch('/api/games/' + encodeURIComponent(state.session.gameId) + '/play', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store'
+        }).catch(function () {});
+      }
+
       if (typeof window.RBLXstartNetworkGame === 'function') {
         hideAll();
         try {
@@ -477,10 +448,14 @@
           if (started && typeof started.catch === 'function') {
             started.catch(function (err) {
               console.error('[multiplayer] game start failed:', err);
+              show(els.roomLobby, true);
+              setStatus(els.lobbyStatus, err && err.message ? err.message : 'The game could not be loaded.');
             });
           }
         } catch (err) {
           console.error('[multiplayer] game start failed:', err);
+          show(els.roomLobby, true);
+          setStatus(els.lobbyStatus, err && err.message ? err.message : 'The game could not be loaded.');
         }
         return;
       }
@@ -580,7 +555,6 @@
       var player = session.players[j];
       var row = document.createElement('div');
       row.className = 'lobbyPlayer';
-      appendAvatar(row, player.avatar);
       var name = document.createElement('b');
       name.textContent = player.name;
       row.appendChild(name);
@@ -609,58 +583,62 @@
   }
 
   /* ---------------------- direct game links ---------------------- */
-  function autoLaunchFromUrl() {
+  async function quickPlay(roomId) {
+    if (roomId) return connect('join', roomId);
+    var base = relayBase();
+    if (!base) return connect('host');
+    try {
+      var response = await fetch(httpBase(base) + '/rooms?place=' +
+        encodeURIComponent(state.place) + '&gameId=' + encodeURIComponent(state.gameId), {
+        cache: 'no-store'
+      });
+      if (response.ok) {
+        var data = await response.json();
+        var available = (data.rooms || []).filter(function (room) {
+          return room && room.id && Number(room.players) < Number(room.max || 16);
+        });
+        if (available.length) {
+          var selected = available[Math.floor(Math.random() * available.length)];
+          return connect('join', selected.id);
+        }
+      }
+    } catch (error) {
+      console.warn('[multiplayer] quick server lookup failed; creating a new room:', error);
+    }
+    return connect('host');
+  }
+
+  async function autoLaunchFromUrl() {
     if (state.ws || state.session || state.autoLaunchStarted) return;
     var params = new URLSearchParams(window.location.search);
     var gameId = params.get('game');
     var place = params.get('place');
     if (!gameId) return;
-
-    // account-auth.js dispatches this after /api/auth/me succeeds or after login.
     if (!(window.GB_ACCOUNT && window.GB_ACCOUNT.username) &&
         !(window.GB_GUEST && window.GB_GUEST.guest)) return;
 
-    state.gameId = String(gameId).slice(0, 100);
-    state.onSolo = null;
-    state.browsing = false;
-    var roomId = params.get('room');
-
-    function launchWithPlace(placeName) {
-      state.place = String(placeName || '').slice(0, 80);
-      if (!state.place) throw new Error('This game has no valid place name.');
-      state.autoLaunchStarted = true;
-      state.autoLaunchAttempts++;
-      var started = roomId ? connect('join', roomId) : connect('host');
-      if (!started) state.autoLaunchStarted = false;
-    }
-
-    // Older website links pass only ?game=<id>. Resolve the title from the
-    // game service before opening the relay; newer links may include ?place=.
-    if (place) {
-      launchWithPlace(place);
-      return;
-    }
-
     state.autoLaunchStarted = true;
-    fetch('/api/games/' + encodeURIComponent(state.gameId), {
-      credentials: 'same-origin',
-      cache: 'no-store'
-    })
-      .then(function (response) {
-        if (!response.ok) throw new Error('Could not find this game (HTTP ' + response.status + ').');
-        return response.json();
-      })
-      .then(function (game) {
-        if (!game || !game.title) throw new Error('The game service returned no game title.');
-        state.autoLaunchStarted = false;
-        launchWithPlace(game.title);
-      })
-      .catch(function (error) {
-        state.autoLaunchStarted = false;
-        console.error('[multiplayer] direct game link failed:', error);
-        var status = $('sbStatus');
-        if (status) setText(status, error && error.message ? error.message : 'Could not open this game.');
-      });
+    try {
+      if (!place) {
+        var response = await fetch('/api/games/' + encodeURIComponent(gameId), {
+          credentials: 'same-origin', cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Could not find this game.');
+        var details = await response.json();
+        place = details.title;
+      }
+      state.place = String(place).slice(0, 80);
+      state.gameId = String(gameId).slice(0, 100);
+      state.onSolo = null;
+      state.browsing = false;
+      var roomId = params.get('room');
+      var started = await quickPlay(roomId);
+      if (!started) throw new Error('Could not connect to a multiplayer server. Check the relay configuration.');
+    } catch (error) {
+      state.autoLaunchStarted = false;
+      show(els.roomLobby, true);
+      setStatus(els.lobbyStatus, error && error.message ? error.message : 'Could not start multiplayer.');
+    }
   }
 
   window.addEventListener('goodblox-account', autoLaunchFromUrl);
@@ -678,9 +656,15 @@
     if (!els.modePicker || !els.serverBrowser || !els.roomLobby) return;
 
     els.modeSolo.onclick = playSolo;
-    els.modePlay.onclick = function () {
+    els.modePlay.onclick = async function () {
       hideAll();
-      openBrowser();
+      state.autoLaunchStarted = true;
+      var started = await quickPlay(null);
+      if (!started) {
+        state.autoLaunchStarted = false;
+        show(els.roomLobby, true);
+        setStatus(els.lobbyStatus, 'Could not start multiplayer. Check the relay connection.');
+      }
     };
     els.modeCancel.onclick = cancelMode;
     els.sbBack.onclick = backToMode;
