@@ -196,9 +196,28 @@ input{cursor:text}
 #mobileJump:active{background:rgba(40,105,195,.9);transform:scale(.96)}
 @media(pointer:coarse){#mobileControls{display:block}}
 @media(max-width:520px){#mobileJoystick{width:118px;height:118px}#mobileStick{left:31px;top:31px;width:52px;height:52px}#mobileJump{width:74px;height:74px}}
+
+/* Four-second GoodBlox startup splash shown on every fresh page load. */
+#startupLoading{position:fixed;inset:0;z-index:20000;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#18334d,#315d80 55%,#18334d);color:#fff;opacity:1;visibility:visible;animation:startupDismiss .25s ease 4s forwards;pointer-events:auto}
+@keyframes startupDismiss{to{opacity:0;visibility:hidden;pointer-events:none}}
+#startupLoading .startupCard{width:min(360px,calc(100% - 48px));padding:28px 24px;text-align:center;background:rgba(8,22,38,.78);border:1px solid rgba(255,255,255,.3);box-shadow:0 12px 38px rgba(0,0,0,.35)}
+#startupLoading .startupLogo{font-size:34px;font-weight:bold;letter-spacing:2px;color:#ffdf72;text-shadow:0 2px 0 #7a4d16}
+#startupLoading .startupSub{margin-top:5px;font-size:12px;color:#d9e8f5}
+#startupLoading .startupTrack{height:12px;margin-top:22px;overflow:hidden;border:1px solid #9db5ca;background:#10273c}
+#startupLoading .startupTrack span{display:block;width:40%;height:100%;background:linear-gradient(90deg,#75b7f4,#d7ecff);animation:startupSweep .9s ease-in-out infinite alternate}
+@keyframes startupSweep{from{transform:translateX(-5%)}to{transform:translateX(155%)}}
+
 </style>
 </head>
 <body>
+<div id="startupLoading" role="status" aria-live="polite">
+  <div class="startupCard">
+    <div class="startupLogo">GoodBlox</div>
+    <div class="startupSub">Loading your game client…</div>
+    <div class="startupTrack"><span></span></div>
+  </div>
+</div>
+
 <div id="view"></div>
 <div id="mobileControls" aria-label="Mobile game controls">
   <div id="mobileJoystick" role="application" aria-label="Movement joystick"><div id="mobileStick"></div></div>
@@ -348,5 +367,6 @@ input{cursor:text}
 <script type="module" src="js/firebase-init.js"></script>
 <script type="module" src="js/account-auth.js"></script>
 <script type="module" src="js/firebase-games.js"></script>
+
 </body>
 </html>
