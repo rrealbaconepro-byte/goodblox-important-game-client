@@ -622,6 +622,59 @@ app.get('/api/games', async (req, res) => {
   }
 });
 
+
+app.get('/api/games/:id/servers', async (req, res) => {
+  const id = clean(req.params.id, 100);
+  try {
+    let title = '';
+    if (id.startsWith('builtin:')) {
+      title = clean(id.slice(8), 80);
+      if (!readBuiltInGameNames().includes(title)) return res.status(404).json({error:'Game not found.'});
+    } else {
+      const doc = await firestore.collection('Games').doc(id).get();
+      if (!doc.exists) return res.status(404).json({error:'Game not found.'});
+      const g = doc.data();
+      if ((g.visibility || 'public') === 'private') {
+        const u = await verifySession(req);
+        if (!u || u.uid !== g.ownerUid) return res.status(404).json({error:'Game not found.'});
+      }
+      title = clean(g.title || '', 60);
+    }
+    const servers = [];
+    for (const room of rooms.values()) {
+      if (room.gameId !== id && room.place !== id && room.place !== title) continue;
+      if (!room.players.has(room.hostId)) continue;
+      servers.push({id:room.id, playerCount:room.players.size, maxPlayers:ROOM_CAPACITY,
+        players:Array.from(room.players.values(), p=>({id:p.id,name:p.name,host:p.id===room.hostId,avatar:p.avatar||null}))});
+    }
+    res.set('Cache-Control','no-store').json({servers});
+  } catch(e) { console.error('[games] server list:',e.message); res.status(500).json({error:'Could not load servers.'}); }
+});
+
+app.get('/api/games/:id', async (req, res) => {
+  const id = clean(req.params.id, 100);
+  try {
+    if (id.startsWith('builtin:')) {
+      const title=clean(id.slice(8),80);
+      if (!readBuiltInGameNames().includes(title)) return res.status(404).json({error:'Game not found.'});
+      const st=await firestore.collection('GameStats').doc(title).get().catch(()=>null);
+      return res.json({id,type:'builtin',title,description:'',ownerName:'GoodBlox',ownerUid:null,
+        playedCount:st&&st.exists?Number(st.data().playedCount)||0:0,updatedAt:null,thumbnailUrl:null,visibility:'public'});
+    }
+    const doc=await firestore.collection('Games').doc(id).get();
+    if (!doc.exists) return res.status(404).json({error:'Game not found.'});
+    const g=doc.data();
+    if ((g.visibility||'public')==='private') {
+      const u=await verifySession(req);
+      if (!u||u.uid!==g.ownerUid) return res.status(404).json({error:'Game not found.'});
+    }
+    res.set('Cache-Control','no-store').json({id,type:'community',title:clean(g.title||'Untitled place',60),
+      description:clean(g.description||'',500),ownerUid:g.ownerUid||null,ownerName:clean(g.ownerName||'Player',40),
+      playedCount:Number(g.playedCount)||0,updatedAt:timestampMillis(g.updatedAt||g.createdAt),
+      thumbnailUrl:typeof g.thumbnailUrl==='string'?g.thumbnailUrl:null,visibility:g.visibility||'public'});
+  } catch(e) { console.error('[games] detail:',e.message); res.status(500).json({error:'Could not load game.'}); }
+});
+
 app.get('/api/my-games', requireUser, async (req, res) => {
   try {
     const snap = await firestore.collection('Games').where('ownerUid', '==', req.user.uid).get();
@@ -682,6 +735,7 @@ app.patch('/api/games/:id', requireUser, async (req, res) => {
     if (!title) return res.status(400).json({ error: 'Enter a game title.' });
     updates.title = title;
   }
+  if (typeof req.body.description === 'string') updates.description = clean(req.body.description, 500);
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'No valid game changes were supplied.' });
   try {
     const ref = firestore.collection('Games').doc(id);
@@ -695,6 +749,26 @@ app.patch('/api/games/:id', requireUser, async (req, res) => {
     console.error('[games] update failed:', error.message);
     res.status(500).json({ error: 'Could not update game.' });
   }
+});
+
+
+app.put('/api/games/:id/thumbnail', requireUser, upload.single('thumbnail'), async (req,res)=>{
+  const id=clean(req.params.id,80);
+  if(!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({error:'Invalid game ID.'});
+  if(!req.file) return res.status(400).json({error:'Choose a thumbnail image.'});
+  const ext=path.extname(String(req.file.originalname||'')).toLowerCase();
+  const types={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'};
+  if(!types[ext]||req.file.size>5*1024*1024) return res.status(415).json({error:'Use PNG, JPG, or WebP under 5 MB.'});
+  try{
+    const ref=firestore.collection('Games').doc(id),doc=await ref.get();
+    if(!doc.exists)return res.status(404).json({error:'Game not found.'});
+    if(doc.data().ownerUid!==req.user.uid)return res.status(403).json({error:'Only the owner can change this thumbnail.'});
+    const storagePath=`GameThumbnails/${req.user.uid}/${id}${ext}`;
+    await bucket.file(storagePath).save(req.file.buffer,{resumable:false,metadata:{contentType:types[ext],cacheControl:'public,max-age=300'}});
+    const [url]=await bucket.file(storagePath).getSignedUrl({action:'read',expires:Date.now()+10*365*24*60*60*1000});
+    await ref.update({thumbnailUrl:url,thumbnailStoragePath:storagePath,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+    res.json({ok:true,thumbnailUrl:url});
+  }catch(e){console.error('[games] thumbnail:',e.message);res.status(500).json({error:'Could not update thumbnail.'});}
 });
 
 app.put('/api/games/:id/file', requireUser, upload.single('game'), async (req, res) => {
