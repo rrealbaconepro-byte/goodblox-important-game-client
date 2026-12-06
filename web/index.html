@@ -65,7 +65,10 @@ canvas.viewport{display:block;width:100%;height:100%}
 #login .inner{margin:32px auto 56px;max-width:560px;width:92%;background:linear-gradient(#fdfdfd,#e8eef5);border:1px solid #8fa3b6;padding:20px 26px;box-shadow:0 6px 24px rgba(0,0,0,.6)}
 .titlelogo{font-weight:700;letter-spacing:1px;color:#e4443c;font-size:30px}
 .subtitle{color:#425d75;font-size:12px;margin-top:2px}
-.placeList{margin-top:14px;max-height:36vh;overflow:auto;border:1px solid #b3c1cf;background:#fff}
+.browseHeading{margin-top:12px;font-size:13px;font-weight:bold;color:#29445e}
+#changeCharacterButton{display:block;width:100%;margin:5px 0 8px;padding:8px 10px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;font: bold 12px 'Segoe UI',sans-serif;cursor:pointer}
+#changeCharacterButton:hover{filter:brightness(1.04)}
+.placeList{margin-top:6px;max-height:36vh;overflow:auto;border:1px solid #b3c1cf;background:#fff}
 #webglWarn{display:none;margin-top:12px;padding:9px 11px;border:1px solid #c46a5a;background:#fdecea;color:#7a2018;font-size:12px;line-height:1.55}
 #webglWarn b{display:block;font-size:13px;margin-bottom:2px}
 #webglWarn code{font-size:11px;background:#f6d7d2;padding:0 3px}
@@ -175,6 +178,13 @@ input{cursor:text}
 .sbInfo{min-width:0;flex:1}
 .sbInfo b{display:block;font-size:12.5px;color:#24405c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sbInfo span{font-size:11px;color:#567}
+.sbRoster{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.sbMember{display:inline-flex;align-items:center;gap:4px;padding:2px 5px;background:#f4f7fa;border:1px solid #d3dce5}
+.sbMember small{font-size:10px;color:#425d75}
+.miniAvatar{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:13px;height:17px;vertical-align:middle}
+.miniAvatarHead{display:block;width:8px;height:7px;border:1px solid #555}
+.miniAvatarTorso{display:block;width:11px;height:8px;border:1px solid #555}
+
 .sbEmpty{padding:14px 10px;font-size:12px;color:#567;text-align:center}
 .lobbyPlayers{border:1px solid #b3c1cf;background:#fff;margin:6px 0;max-height:200px;overflow:auto}
 .lobbyPlayer{padding:6px 9px;border-bottom:1px solid #e3e9ef;font-size:12px;color:#24405c}
@@ -232,6 +242,8 @@ input{cursor:text}
       <div id="webglWarnDetail" style="margin-top:3px;font-size:11px"></div>
       <button type="button" id="webglRetry">Reload and check again</button>
     </div>
+    <div class="browseHeading">Browse</div>
+    <button type="button" id="changeCharacterButton">Change Character</button>
     <div class="placeList" id="placeList"><div class="pl" style="pointer-events:none;color:#778">Loading place list…</div></div>
     <input type="file" id="openFile" accept=".rbxl,.rbxlx,.rbxm,.xml">
     <section id="communityGameLibrary" style="margin:12px 0;padding:10px;border:1px solid #9aabba;background:#eef3f8;text-align:left">
@@ -246,7 +258,7 @@ input{cursor:text}
       <div id="communityGames" aria-live="polite" class="cfgHint">Loading community games…</div>
     </section>
     <div class="cfgHint">Opening a place runs its embedded scripts. Only open files you trust.</div>
-    <div class="avatarCfg">
+    <div class="avatarCfg" id="avatarCustomization">
       <div class="cfgRow"><label for="userName">GoodBlox Username:</label><input id="userName" maxlength="20" spellcheck="false" placeholder="Sign in required" disabled title="Your GoodBlox username is linked to your account and cannot be changed here."></div>
       <div class="cfgHint">Your username is linked to your GoodBlox account and cannot be changed in the game client. Customize the avatar below.</div>
       <div class="partTabsRow"><div class="partTabs" id="bodyPartTabs"></div><button type="button" id="bodyReset" class="tshirtBtn" title="Restore the shipped avatar: Player1, Bright blue torso, Bright yellow head/arms, Br. yellowish green legs.">Reset Avatar</button></div>
