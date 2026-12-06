@@ -383,7 +383,15 @@
       this.selfName = this.nameOf(this.selfId);
       this.applySelfName();
       this.updatePlayersUI();
-      this.syncRoster(this.players).catch(() => {});
+      // When a second or third player joins, wait until the host has finished
+      // creating their server-side avatar, then send a fresh authoritative
+      // snapshot immediately instead of making the new client wait for the
+      // next normal snapshot tick.
+      this.syncRoster(this.players).then(() => {
+        if (this.active && this.mode === 'host') this.sendSnapshot();
+      }).catch(err => {
+        console.warn('[netgame] roster sync failed:', err && err.message || err);
+      });
     }
 
     onHostChanged(hostId, list) {
@@ -554,6 +562,7 @@
      * owns a Humanoid per remote so it can simulate their input. */
     async syncRoster(players) {
       var seen = new Set();
+      var pendingLoads = [];
       for (var i = 0; i < players.length; i++) {
         var p = players[i];
         if (!p || typeof p.id !== 'string') continue;
@@ -598,9 +607,9 @@
           };
           this.remotes.set(p.id, rec);
           rec.avatar = this.profiles.get(p.id) || null;
-          this.loadRemote(rec).catch(err => {
+          pendingLoads.push(this.loadRemote(rec).catch(err => {
             console.warn('[netgame] remote avatar failed: ' + (err && err.message));
-          });
+          }));
         } else if (p.name && p.name !== rec.name) {
           rec.name = p.name;
           if (rec.character) {
@@ -616,6 +625,9 @@
       for (var id of Array.from(this.remotes.keys())) {
         if (!seen.has(id)) this.removeRemote(id);
       }
+      // A room roster can contain several joiners at once. Finish their
+      // character creation before the caller sends the immediate snapshot.
+      if (pendingLoads.length) await Promise.all(pendingLoads);
     }
 
     async loadRemote(rec) {
