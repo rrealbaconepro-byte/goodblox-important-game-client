@@ -38,6 +38,9 @@ const perf=window.__perf={
 };
 
 let renderer, scene, camera, world=null, character=null, controller=null, tools=null, sjobs=null, netgame=null;
+/* Shared by the 60 Hz loop. Do not keep this only inside joinPlace(): step()
+ * runs outside that function and must know whether the local client is host or joiner. */
+let activeNetMode=null;
 let tagCanvas=null, tagCtx=null;  /* screen-space overhead tags (FUN_005a59f0) */
 let localMuteUntil=0, localStopTimer=0;
 const MAX_PLACE_BYTES = 32 * 1024 * 1024;
@@ -235,6 +238,7 @@ async function joinPlace(name, providedText, netOpts){
   }
   const netMode = netOpts && (netOpts.mode === 'host' || netOpts.mode === 'client')
     ? netOpts.mode : null;
+  activeNetMode=netMode;
   const headlessHost = netMode === 'host' && !!(netOpts && netOpts.headless);
   if (netgame) {
     try { netgame.dispose(); } catch (_) { /* already gone */ }
@@ -751,9 +755,17 @@ function loop(){
   const dt=Math.min(0.05, clock.getDelta());
   acc+=dt;
   let n=0;
-  while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
+  try {
+    while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
+  } catch (err) {
+    console.error('[GoodBlox simulation tick]', err);
+    acc=0; // discard the failed tick; keep the render loop alive for diagnosis/recovery
+  }
   const t1=performance.now();
-  if (canRender) render(dt);
+  if (canRender) {
+    try { render(dt); }
+    catch (err) { console.error('[GoodBlox render]', err); }
+  }
   const t2=performance.now();
   perf.frames++;
   perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
@@ -776,7 +788,7 @@ function step(dt){
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
     /* In multiplayer join mode, the host owns Humanoid physics. Do not
      * run a second local solver that can fight the host snapshots. */
-    if (netMode !== 'client') controller.step(dt, input);
+    if (activeNetMode !== 'client') controller.step(dt, input);
     character.step(dt, input);
   }
   t2=performance.now(); perf.charMs+=t2-t; t=t2;
