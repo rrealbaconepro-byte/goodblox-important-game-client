@@ -31,17 +31,11 @@ function getFirebaseAuth() {
 function setPlayerName(username, avatar) {
   if (!window.RBLXplayer) return;
   window.RBLXplayer.name = username;
-  if (avatar && typeof avatar === 'object') {
-    window.RBLXplayer.colors = {
-      ...window.RBLXplayer.colors,
-      ...(avatar.colors || {})
-    };
-    window.RBLXplayer.face = avatar.face || null;
-    window.RBLXplayer.tshirt = avatar.tshirt || null;
-  }
-  try {
-    localStorage.setItem('RBLXstartpage', JSON.stringify(window.RBLXplayer));
-  } catch (_) {}
+  const defaults = { head: 1, torso: 26, arms: 26, legs: 26 };
+  window.RBLXplayer.colors = { ...defaults, ...(avatar?.colors || {}) };
+  window.RBLXplayer.face = avatar?.face || null;
+  window.RBLXplayer.tshirt = avatar?.tshirt || null;
+  try { localStorage.removeItem('RBLXstartpage'); } catch (_) {}
   if (typeof window.RBLXrefreshAvatar === 'function') window.RBLXrefreshAvatar();
 }
 
