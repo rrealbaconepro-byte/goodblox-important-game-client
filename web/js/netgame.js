@@ -174,6 +174,11 @@
       this.snapAcc = 0;
       this.tick = 0;
       this.selfSynced = false;
+      /* Host-authoritative state for the local joining player. */
+      this.selfTarget = new THREE.Vector3();
+      this.selfTargetYaw = 0;
+      this.selfTargetVelocity = new THREE.Vector3();
+      this.selfHasTarget = false;
       this.localRespawnAt = 0;
       this.partAcc = 0;
       this.fx = [];
@@ -189,9 +194,6 @@
       this.inputSeq = 0;
       this.inputHist = [];
       this.lastAck = 0;
-      this.selfTarget = new THREE.Vector3();
-      this.selfTargetYaw = 0;
-      this.selfHasTarget = false;
       this.chatLog = new Map();
       this.remoteChatTimes = [];
       this.safeOnly = !!(typeof window !== 'undefined' && window.RBLXsafeOnlyMode);
@@ -432,14 +434,9 @@
     spawnPos() {
       var pads = (this.world.spawnPoints || []).filter(s => !s.destroyed);
       if (pads.length) {
-        var sp = (window.RBLXenv && window.RBLXenv.chooseSpawnPad)
-          ? window.RBLXenv.chooseSpawnPad(pads, this.parsed)
-          : pads[Math.floor(Math.random() * pads.length)];
-        if (sp && sp.cf && sp.cf.pos) {
-          return new THREE.Vector3(sp.cf.pos.x, sp.cf.pos.y + 7, sp.cf.pos.z);
-        }
+        var sp = pads[Math.floor(Math.random() * pads.length)];
+        return new THREE.Vector3(sp.cf.pos.x, sp.cf.pos.y + 7, sp.cf.pos.z);
       }
-      /* Classic engine fallback when the place has no SpawnLocation. */
       return new THREE.Vector3(0, 100, 0);
     }
 
@@ -535,6 +532,8 @@
       this.character.respawn();
       this.character.onGround = false;
       this.resetController(this.controller);
+      this.selfHasTarget = false;
+      this.selfSynced = false;
       this.localRespawnAt = 0;
       this.sendSnapshot();
     }
@@ -560,6 +559,14 @@
         if (!p || typeof p.id !== 'string') continue;
         seen.add(p.id);
         if (p.id === this.selfId) continue;
+
+        // Seed the avatar cache from the verified account profile attached
+        // to the relay roster. The normal live avatar packet can add shirt art
+        // shortly afterwards; do not mark this seed as final/seen.
+        if (p.avatar && p.avatar.colors && !this.profiles.has(p.id)) {
+          var savedProfile = sanitizeAvatar({ c: p.avatar.colors, f: p.avatar.face || null });
+          if (savedProfile) this.profiles.set(p.id, savedProfile);
+        }
 
         var rec = this.remotes.get(p.id);
         if (!rec) {
@@ -628,27 +635,7 @@
       }
       if (this.mode === 'host') {
         rec.humanoid = new window.RBLXphysics.Humanoid(ch, this.world, { remote: true });
-        /* One grounded probe so the first snapshots are not FreeFall at pad height. */
         rec.humanoid.onGround = false;
-        try {
-          if (typeof rec.humanoid._groundProbe === 'function') {
-            var gp = rec.humanoid._groundProbe();
-            if (gp) {
-              rec.humanoid.onGround = true;
-              rec.humanoid.groundLook = gp;
-              ch.onGround = true;
-              ch.groundLook = gp;
-              if (gp.aabb && isFinite(gp.aabb.max.y)) {
-                ch.group.position.y = gp.aabb.max.y + 3.0;
-              }
-            }
-          } else {
-            /* Fallback: one physics tick so gravity/landing can resolve. */
-            rec.humanoid.step(1 / 60, ZERO_INPUT);
-          }
-        } catch (_) {
-          rec.humanoid.onGround = false;
-        }
       }
       if (rec.avatar) this.applyAvatar(rec);
       if (rec.toolBin && ch.setToolVisual) ch.setToolVisual(rec.toolBin);
@@ -943,6 +930,28 @@
         this.inputAcc = 0;
         this.sendInput();
       }
+      /* The joining player's body is rendered from host snapshots only.
+       * Snap once on initial spawn, then ease toward each authoritative
+       * update. Large corrections (respawn/teleport) snap to avoid long
+       * rubber-banding. */
+      if (this.character && this.selfHasTarget) {
+        var selfPos = this.character.group.position;
+        var sx = this.selfTarget.x - selfPos.x;
+        var sy = this.selfTarget.y - selfPos.y;
+        var sz = this.selfTarget.z - selfPos.z;
+        var selfDist = Math.hypot(sx, sy, sz);
+        if (!this.selfSynced || selfDist > 18) {
+          selfPos.copy(this.selfTarget);
+          this.selfSynced = true;
+        } else {
+          var selfBlend = 1 - Math.exp(-18 * Math.max(0, Math.min(dt, 0.1)));
+          selfPos.lerp(this.selfTarget, selfBlend);
+        }
+        var selfYawDelta = this.selfTargetYaw - this.character.group.rotation.y;
+        selfYawDelta = ((selfYawDelta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+        this.character.group.rotation.y += selfYawDelta * (1 - Math.exp(-18 * Math.max(0, Math.min(dt, 0.1))));
+        if (this.character.velocity) this.character.velocity.copy(this.selfTargetVelocity);
+      }
       if (this.selectedTool && this.mouse && this.world){
         this.toolAcc += dt;
         var edge = !!this.mouse.leftPressed;
@@ -962,26 +971,6 @@
           this.session.send(tm);
         }
       }
-      /* The local avatar is also host-authoritative. Smooth toward the most
-       * recent snapshot; do not run a second local physics simulation. */
-      if (this.character && this.selfHasTarget) {
-        var selfPos = this.character.group.position;
-        var selfDist = selfPos.distanceTo(this.selfTarget);
-        if (selfDist > 18) {
-          selfPos.copy(this.selfTarget);
-        } else {
-          var selfK = 1 - Math.exp(-24 * Math.min(dt, 0.1));
-          selfPos.lerp(this.selfTarget, selfK);
-        }
-        var selfYawDelta = this.selfTargetYaw - this.character.group.rotation.y;
-        selfYawDelta = ((selfYawDelta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        if (selfYawDelta > Math.PI) selfYawDelta -= Math.PI * 2;
-        this.character.group.rotation.y += selfYawDelta * (1 - Math.exp(-24 * Math.min(dt, 0.1)));
-        /* Pose authority is the host. Drive Animate from snapshot ground/velocity
-         * so FreeFall cannot latch on default onGround=false after join. */
-        this.character.step(dt, ZERO_INPUT);
-      }
-
       var k = Math.min(1, 12 * dt);
       for (var r of this.remotes.values()) {
         var ch = r.character;
@@ -1201,46 +1190,39 @@
 
         if (e.i === this.selfId) {
           if (!this.character) continue;
-          var wasAlive = this.character.alive;
-          var p = this.character.group.position;
-          var hadTarget = this.selfHasTarget;
-
-          this.selfTarget.set(x, y, z);
-          this.selfTargetYaw = yaw;
-          this.selfHasTarget = true;
-
           if (e.a === 0) {
             this.character.alive = false;
           } else {
-            if (!wasAlive) {
-              this.character.respawn();
-              this.resetController(this.controller);
-              this.character.velocity.set(0, 0, 0);
-              p.copy(this.selfTarget);
-            } else if (!hadTarget || p.distanceTo(this.selfTarget) > 18) {
-              /* Initial synchronization and genuine respawns/teleports. */
-              p.copy(this.selfTarget);
+            if (!this.character.alive) this.character.respawn();
+            this.selfTarget.set(x, y, z);
+            this.selfTargetYaw = yaw;
+            if (Array.isArray(e.v) && e.v.length >= 3) {
+              this.selfTargetVelocity.set(
+                clampNum(e.v[0], -1000, 1000, 0),
+                clampNum(e.v[1], -1000, 1000, 0),
+                clampNum(e.v[2], -1000, 1000, 0)
+              );
+            } else {
+              this.selfTargetVelocity.set(0, 0, 0);
             }
-            this.character.alive = true;
+            this.selfHasTarget = true;
+            if (!this.selfSynced) {
+              this.character.group.position.copy(this.selfTarget);
+              this.character.group.rotation.y = yaw;
+              this.character.velocity.copy(this.selfTargetVelocity);
+              this.selfSynced = true;
+            }
+            this.character.onGround = !!e.g;
+            if (this.controller) this.controller.onGround = !!e.g;
           }
-
-          if (Array.isArray(e.v) && e.v.length >= 3) {
-            this.character.velocity.set(
-              clampNum(e.v[0], -1000, 1000, 0),
-              clampNum(e.v[1], -1000, 1000, 0),
-              clampNum(e.v[2], -1000, 1000, 0)
-            );
-          }
-          this.character.onGround = !!e.g;
-          var h = Number(e.h);
-          if (isFinite(h)) this.character.health = Math.max(0, Math.min(200, h));
-          var sc = Math.max(0, Math.min(4096, Number(e.c) || 0));
-          if (sc !== this.selfColorId) {
-            this.selfColorId = sc;
-            if (this.character.setTagColor) this.character.setTagColor(this.teamCSS(sc));
+          var localHealth = Number(e.h);
+          if (isFinite(localHealth)) this.character.health = Math.max(0, Math.min(200, localHealth));
+          var localColor = Math.max(0, Math.min(4096, Number(e.c) || 0));
+          if (localColor !== this.selfColorId) {
+            this.selfColorId = localColor;
+            if (this.character.setTagColor) this.character.setTagColor(this.teamCSS(localColor));
             this.updatePlayersUI();
           }
-          this.selfSynced = true;
           continue;
         }
 
