@@ -160,6 +160,8 @@ function createRoom(ws, params) {
     self: player.id,
     host: room.hostId,
     place: room.place,
+    gameId: room.gameId,
+    gameId: room.gameId,
     max: ROOM_CAPACITY,
     players: roster(room)
   });
@@ -642,7 +644,7 @@ app.get('/api/games/:id/servers', async (req, res) => {
     }
     const servers = [];
     for (const room of rooms.values()) {
-      if (room.gameId !== id && room.place !== id && room.place !== title) continue;
+      if (room.gameId !== id) continue;
       if (!room.players.has(room.hostId)) continue;
       servers.push({id:room.id, playerCount:room.players.size, maxPlayers:ROOM_CAPACITY,
         players:Array.from(room.players.values(), p=>({id:p.id,name:p.name,host:p.id===room.hostId,avatar:p.avatar||null}))});
@@ -881,12 +883,15 @@ app.get('/health', (_req, res) => {
 
 app.get('/rooms', (req, res) => {
   const place = clean(req.query.place || '', MAX_PLACE);
+  const gameId = clean(req.query.gameId || '', 100);
   const list = [];
   for (const room of rooms.values()) {
     if (room.place !== place || !room.players.has(room.hostId)) continue;
+    if (gameId && room.gameId !== gameId) continue;
     list.push({
       id: room.id,
       place: room.place,
+      gameId: room.gameId,
       players: room.players.size,
       max: ROOM_CAPACITY,
       hostName: room.players.get(room.hostId).name
