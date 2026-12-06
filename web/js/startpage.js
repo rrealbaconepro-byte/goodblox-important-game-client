@@ -46,6 +46,20 @@ function click(){
 
 /* ------------------------------ username ------------------------------ */
 /* the start page scrolls like the 2007 site  always open at the very top */
+var changeCharacterButton=document.getElementById('changeCharacterButton');
+if (changeCharacterButton){
+  changeCharacterButton.addEventListener('click',function(){
+    var panel=document.getElementById('avatarCustomization');
+    if (panel) panel.scrollIntoView({behavior:'smooth',block:'start'});
+  });
+}
+if (new URLSearchParams(window.location.search).get('avatar')==='1'){
+  requestAnimationFrame(function(){
+    var panel=document.getElementById('avatarCustomization');
+    if (panel) panel.scrollIntoView({behavior:'smooth',block:'start'});
+  });
+}
+
 var loginEl=document.getElementById('login');
 if (loginEl) loginEl.scrollTop=0;
 
