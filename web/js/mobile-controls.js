@@ -1,6 +1,6 @@
 /* Mobile touch controls for GoodBlox.
- * Uses the same key Set consumed by main.js. Keyboard and touch inputs are
- * tracked independently so releasing one source cannot cancel the other.
+ * Shares main.js's RBLXkeys Set. Joystick and jump have independent
+ * touch-key ownership, so releasing one pointer cannot cancel another.
  */
 (() => {
   'use strict';
@@ -12,43 +12,70 @@
   const jump = document.getElementById('mobileJump');
   if (!controls || !pad || !stick || !jump) return;
 
-  const touchKeys = new Set();
+  const joystickKeys = new Set();
+  const jumpKeys = new Set();
   const physicalKeys = new Set();
   window.GB_PHYSICAL_KEYS = physicalKeys;
+
+  const normalizeKey = key =>
+    key === ' ' ? ' ' : (key && key.length === 1 ? key.toLowerCase() : key);
+
   window.addEventListener('keydown', event => {
     if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
-    const key = event.key === ' ' ? ' ' : (event.key.length === 1 ? event.key.toLowerCase() : event.key);
+    const key = normalizeKey(event.key);
     if (['w', 'a', 's', 'd', ' '].includes(key)) physicalKeys.add(key);
   }, true);
+
   window.addEventListener('keyup', event => {
-    const key = event.key === ' ' ? ' ' : (event.key.length === 1 ? event.key.toLowerCase() : event.key);
-    physicalKeys.delete(key);
+    physicalKeys.delete(normalizeKey(event.key));
   }, true);
+
   let joystickPointer = null;
   let jumpPointer = null;
   const maxRadius = 43;
   const deadZone = 10;
 
+  // Resolve the set dynamically: main.js creates it during boot.
   const keySet = () => window.RBLXkeys instanceof Set ? window.RBLXkeys : null;
 
-  function setTouchKey(key, down) {
+  function setOwnedKey(owner, key, down) {
     const keys = keySet();
     if (down) {
-      touchKeys.add(key);
+      owner.add(key);
       if (keys) keys.add(key);
-    } else {
-      touchKeys.delete(key);
-      // A physical keyboard may still be holding this key.
-      if (keys && !window.GB_PHYSICAL_KEYS?.has(key)) keys.delete(key);
+      return;
     }
+
+    owner.delete(key);
+    // Keep the key active if another input source still owns it.
+    const stillHeld = physicalKeys.has(key) ||
+      joystickKeys.has(key) || jumpKeys.has(key);
+    if (keys && !stillHeld) keys.delete(key);
   }
 
-  function releaseTouchKeys() {
-    for (const key of Array.from(touchKeys)) setTouchKey(key, false);
+  function releaseOwnedKeys(owner) {
+    for (const key of Array.from(owner)) setOwnedKey(owner, key, false);
   }
 
   function resetStick() {
     stick.style.transform = 'translate(0px, 0px)';
+  }
+
+  function endJoystick(event) {
+    if (event && event.pointerId !== undefined &&
+        joystickPointer !== null && event.pointerId !== joystickPointer) return;
+    if (joystickPointer === null && joystickKeys.size === 0) return;
+    joystickPointer = null;
+    releaseOwnedKeys(joystickKeys);
+    resetStick();
+  }
+
+  function endJump(event) {
+    if (event && event.pointerId !== undefined &&
+        jumpPointer !== null && event.pointerId !== jumpPointer) return;
+    if (jumpPointer === null && jumpKeys.size === 0) return;
+    jumpPointer = null;
+    releaseOwnedKeys(jumpKeys);
   }
 
   function updateVisibility() {
@@ -57,6 +84,7 @@
       (navigator.maxTouchPoints || 0) > 0;
     const loginVisible = !!login && login.style.display !== 'none';
     controls.style.display = touchDevice && !loginVisible ? 'block' : 'none';
+
     if (!touchDevice || loginVisible) {
       endJoystick();
       endJump();
@@ -71,16 +99,19 @@
   }
   window.addEventListener('resize', updateVisibility);
   window.addEventListener('orientationchange', updateVisibility);
-  window.addEventListener('blur', () => {
+
+  function releaseAll() {
     physicalKeys.clear();
     endJoystick();
     endJump();
-  });
+    // Clear stale inputs if the browser loses focus while a key is held.
+    const keys = keySet();
+    if (keys) keys.clear();
+  }
+
+  window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      endJoystick();
-      endJump();
-    }
+    if (document.hidden) releaseAll();
   });
 
   function moveStick(x, y) {
@@ -88,15 +119,17 @@
     let dx = x - (rect.left + rect.width / 2);
     let dy = y - (rect.top + rect.height / 2);
     const distance = Math.hypot(dx, dy);
+
     if (distance > maxRadius) {
       dx = dx / distance * maxRadius;
       dy = dy / distance * maxRadius;
     }
+
     stick.style.transform = `translate(${dx}px, ${dy}px)`;
-    setTouchKey('w', dy < -deadZone);
-    setTouchKey('s', dy > deadZone);
-    setTouchKey('a', dx < -deadZone);
-    setTouchKey('d', dx > deadZone);
+    setOwnedKey(joystickKeys, 'w', dy < -deadZone);
+    setOwnedKey(joystickKeys, 's', dy > deadZone);
+    setOwnedKey(joystickKeys, 'a', dx < -deadZone);
+    setOwnedKey(joystickKeys, 'd', dx > deadZone);
   }
 
   pad.addEventListener('pointerdown', event => {
@@ -113,14 +146,6 @@
     moveStick(event.clientX, event.clientY);
   });
 
-  function endJoystick(event) {
-    if (event && event.pointerId !== undefined &&
-        joystickPointer !== null && event.pointerId !== joystickPointer) return;
-    if (joystickPointer === null && touchKeys.size === 0) return;
-    joystickPointer = null;
-    releaseTouchKeys();
-    resetStick();
-  }
   pad.addEventListener('pointerup', endJoystick);
   pad.addEventListener('pointercancel', endJoystick);
   pad.addEventListener('lostpointercapture', endJoystick);
@@ -130,16 +155,9 @@
     if (jumpPointer !== null) return;
     jumpPointer = event.pointerId;
     try { jump.setPointerCapture(event.pointerId); } catch (_) {}
-    setTouchKey(' ', true);
+    setOwnedKey(jumpKeys, ' ', true);
   });
 
-  function endJump(event) {
-    if (event && event.pointerId !== undefined &&
-        jumpPointer !== null && event.pointerId !== jumpPointer) return;
-    if (jumpPointer === null) return;
-    jumpPointer = null;
-    setTouchKey(' ', false);
-  }
   jump.addEventListener('pointerup', endJump);
   jump.addEventListener('pointercancel', endJump);
   jump.addEventListener('lostpointercapture', endJump);
