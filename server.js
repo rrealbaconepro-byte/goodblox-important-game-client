@@ -8,6 +8,7 @@
 const express = require('express');
 const http = require('node:http');
 const path = require('node:path');
+const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const multer = require('multer');
@@ -133,6 +134,7 @@ function fail(ws, code, message) {
 
 function createRoom(ws, params) {
   const place = clean(params.get('place'), MAX_PLACE);
+  const gameId = clean(params.get('gameId') || place, 80);
   const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
 
   if (!place) return fail(ws, 'INVALID_PLACE', 'A place name is required.');
@@ -141,6 +143,7 @@ function createRoom(ws, params) {
   const room = {
     id: crypto.randomUUID(),
     place,
+    gameId,
     hostId: crypto.randomUUID(),
     players: new Map(),
     createdAt: Date.now()
@@ -164,13 +167,14 @@ function createRoom(ws, params) {
 
 function joinRoom(ws, params) {
   const place = clean(params.get('place'), MAX_PLACE);
+  const gameId = clean(params.get('gameId') || place, 80);
   const roomId = clean(params.get('room'), 64);
   const name = clean(params.get('name') || 'Player', MAX_NAME) || 'Player';
 
   if (!place || !roomId) return fail(ws, 'INVALID_REQUEST', 'Place and room are required.');
 
   const room = rooms.get(roomId);
-  if (!room || room.place !== place) {
+  if (!room || room.place !== place || room.gameId !== gameId) {
     return fail(ws, 'ROOM_NOT_FOUND', 'That room no longer exists. Refresh the room list.');
   }
   if (room.players.size >= ROOM_CAPACITY) {
@@ -256,6 +260,24 @@ function handlePacket(ws, raw) {
 }
 
 app.disable('x-powered-by');
+// Allow the main GoodBlox site to use this API with the shared account cookie.
+// This is an exact-origin allowlist, not a wildcard credentialed CORS policy.
+const GAME_API_ORIGINS = new Set([
+  'https://goodblox.xyz.ci',
+  'https://www.goodblox.xyz.ci'
+]);
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && GAME_API_ORIGINS.has(origin)) {
+    res.set('Access-Control-Allow-Origin', origin);
+    res.set('Access-Control-Allow-Credentials', 'true');
+    res.vary('Origin');
+    res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(origin && GAME_API_ORIGINS.has(origin) ? 204 : 403);
+  next();
+});
 app.use(express.json({ limit: '32kb' }));
 
 // Shared GoodBlox account session.
@@ -528,72 +550,228 @@ async function requireUser(req, res, next) {
   }
 }
 
-app.get('/api/games', async (_req, res) => {
-  if (!firebaseReady) {
-    return res.status(503).json({ error: 'Game library is not configured.' });
-  }
+function timestampMillis(value) {
+  return value && typeof value.toMillis === 'function' ? value.toMillis() : null;
+}
+
+function readBuiltInGameNames() {
+  const manifest = path.join(WEB_DIR, 'places', 'index.js');
   try {
-    const snap = await firestore.collection('Games')
-      .where('visibility', '==', 'public')
-      .get();
-    const games = snap.docs.map(doc => {
+    const source = fs.readFileSync(manifest, 'utf8');
+    const match = source.match(/(?:window\.)?PLACE_REGISTRY\s*=\s*(\[[\s\S]*?\])/);
+    if (!match) return [];
+    const names = JSON.parse(match[1]);
+    if (!Array.isArray(names)) return [];
+    return [...new Set(names.map(name => clean(name, 80)).filter(Boolean))];
+  } catch (error) {
+    console.warn('[games] built-in manifest unavailable:', error.message);
+    return [];
+  }
+}
+
+app.get('/api/games', async (req, res) => {
+  if (!firebaseReady) return res.status(503).json({ error: 'Game library is not configured.' });
+  try {
+    const snap = await firestore.collection('Games').get();
+    const community = snap.docs.map(doc => {
       const data = doc.data();
       return {
         id: doc.id,
-        ...data,
-        createdAt: data.createdAt && typeof data.createdAt.toMillis === 'function'
-          ? data.createdAt.toMillis()
-          : null
+        type: 'community',
+        title: clean(data.title || 'Untitled place', 60),
+        ownerUid: data.ownerUid || null,
+        ownerName: clean(data.ownerName || 'Player', 40),
+        visibility: data.visibility || 'public',
+        size: Number(data.size) || 0,
+        playedCount: Number(data.playedCount) || 0,
+        createdAt: timestampMillis(data.createdAt),
+        updatedAt: timestampMillis(data.updatedAt || data.createdAt),
+        thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : null
       };
-    });
-    games.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    res.set('Cache-Control', 'no-store').json({ games: games.slice(0, 100) });
+    }).filter(game => game.visibility === 'public');
+
+    const builtIns = readBuiltInGameNames().map(name => ({
+      id: 'builtin:' + name,
+      type: 'builtin',
+      title: name,
+      ownerUid: null,
+      ownerName: 'GoodBlox',
+      visibility: 'public',
+      size: 0,
+      playedCount: 0,
+      createdAt: null,
+      updatedAt: null,
+      thumbnailUrl: null
+    }));
+
+    const stats = await Promise.all(builtIns.map(async game => {
+      try {
+        const stat = await firestore.collection('GameStats').doc(game.id.slice(8)).get();
+        if (stat.exists) game.playedCount = Number(stat.data().playedCount) || 0;
+      } catch (_) {}
+      return game;
+    }));
+
+    const games = community.concat(stats);
+    const sort = String(req.query.sort || 'popular');
+    if (sort === 'updated') games.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    else games.sort((a, b) => (b.playedCount || 0) - (a.playedCount || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    res.set('Cache-Control', 'no-store').json({ games: games.slice(0, 300) });
   } catch (error) {
     console.error('[games] list failed:', error.message);
     res.status(500).json({ error: 'Could not load games.' });
   }
 });
 
-app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Choose a game file.' });
-  const original = String(req.file.originalname || 'game').slice(0, 120);
-  const ext = path.extname(original).toLowerCase();
-  if (!['.rbxlx', '.xml'].includes(ext)) {
-    return res.status(415).json({
-      error: 'Upload an XML place (.rbxlx). Convert binary .rbxl files first.'
-    });
-  }
-  const head = req.file.buffer.subarray(0, 512).toString('utf8').trimStart();
-  if (!/^<\?xml[\s\S]*?<roblox\b|^<roblox\b/i.test(head)) {
-    return res.status(415).json({ error: 'This file is not a valid XML place.' });
-  }
-  const title = clean(req.body.title || path.basename(original, ext), 60) || 'Untitled place';
-  const id = crypto.randomUUID();
-  const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
-
+app.get('/api/my-games', requireUser, async (req, res) => {
   try {
-    await bucket.file(storagePath).save(req.file.buffer, {
-      resumable: false,
-      metadata: {
-        contentType: 'application/xml',
-        cacheControl: 'private, max-age=0'
-      }
+    const snap = await firestore.collection('Games').where('ownerUid', '==', req.user.uid).get();
+    const games = snap.docs.map(doc => {
+      const data = doc.data();
+      return {
+        id: doc.id, type: 'community', title: clean(data.title || 'Untitled place', 60),
+        ownerUid: data.ownerUid, ownerName: clean(data.ownerName || req.user.name, 40),
+        visibility: data.visibility || 'public', size: Number(data.size) || 0,
+        playedCount: Number(data.playedCount) || 0,
+        createdAt: timestampMillis(data.createdAt),
+        updatedAt: timestampMillis(data.updatedAt || data.createdAt),
+        thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : null
+      };
     });
-    await firestore.collection('Games').doc(id).set({
-      title,
-      ownerUid: req.user.uid,
-      ownerName: clean(req.user.name || req.user.email || 'Player', 40),
-      storagePath,
-      size: req.file.size,
-      format: 'rbxlx',
-      visibility: 'public',
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
-    });
-    res.status(201).json({ ok: true, id, title });
+    games.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    res.set('Cache-Control', 'no-store').json({ games });
   } catch (error) {
-    console.error('[games] upload failed:', error.message);
-    try { await bucket.file(storagePath).delete(); } catch (_) {}
-    res.status(500).json({ error: 'Game could not be saved.' });
+    console.error('[games] owner list failed:', error.message);
+    res.status(500).json({ error: 'Could not load your games.' });
+  }
+});
+
+app.post('/api/games/:id/play', async (req, res) => {
+  if (!firebaseReady) return res.status(503).json({ error: 'Game statistics are unavailable.' });
+  const id = clean(req.params.id, 100);
+  try {
+    if (id.startsWith('builtin:')) {
+      const name = clean(id.slice(8), 80);
+      if (!readBuiltInGameNames().includes(name)) return res.status(404).json({ error: 'Game not found.' });
+      await firestore.collection('GameStats').doc(name).set({
+        playedCount: admin.firestore.FieldValue.increment(1),
+        lastPlayedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    } else {
+      const ref = firestore.collection('Games').doc(id);
+      const doc = await ref.get();
+      if (!doc.exists || (doc.data().visibility || 'public') !== 'public') return res.status(404).json({ error: 'Game not found.' });
+      await ref.update({ playedCount: admin.firestore.FieldValue.increment(1), lastPlayedAt: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    res.set('Cache-Control', 'no-store').json({ ok: true });
+  } catch (error) {
+    console.error('[games] play count failed:', error.message);
+    res.status(500).json({ error: 'Could not update play count.' });
+  }
+});
+
+app.patch('/api/games/:id', requireUser, async (req, res) => {
+  const id = clean(req.params.id, 80);
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Invalid game ID.' });
+  const updates = {};
+  if (typeof req.body.visibility === 'string') {
+    if (!['public', 'private'].includes(req.body.visibility)) return res.status(400).json({ error: 'Visibility must be public or private.' });
+    updates.visibility = req.body.visibility;
+  }
+  if (typeof req.body.title === 'string') {
+    const title = clean(req.body.title, 60);
+    if (!title) return res.status(400).json({ error: 'Enter a game title.' });
+    updates.title = title;
+  }
+  if (!Object.keys(updates).length) return res.status(400).json({ error: 'No valid game changes were supplied.' });
+  try {
+    const ref = firestore.collection('Games').doc(id);
+    const doc = await ref.get();
+    if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+    if (doc.data().ownerUid !== req.user.uid) return res.status(403).json({ error: 'Only the owner can edit this game.' });
+    updates.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+    await ref.update(updates);
+    res.json({ ok: true, updates });
+  } catch (error) {
+    console.error('[games] update failed:', error.message);
+    res.status(500).json({ error: 'Could not update game.' });
+  }
+});
+
+app.put('/api/games/:id/file', requireUser, upload.single('game'), async (req, res) => {
+  const id = clean(req.params.id, 80);
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Invalid game ID.' });
+  if (!req.file) return res.status(400).json({ error: 'Choose a replacement .rbxlx file.' });
+  const original = String(req.file.originalname || 'game.rbxlx').slice(0, 120);
+  const ext = path.extname(original).toLowerCase();
+  const head = req.file.buffer.subarray(0, 512).toString('utf8').trimStart();
+  if (!['.rbxlx', '.xml'].includes(ext) || !/^<\?xml[\s\S]*?<roblox\b|^<roblox\b/i.test(head)) {
+    return res.status(415).json({ error: 'Replacement must be a valid XML .rbxlx place.' });
+  }
+  try {
+    const ref = firestore.collection('Games').doc(id);
+    const doc = await ref.get();
+    if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+    const game = doc.data();
+    if (game.ownerUid !== req.user.uid) return res.status(403).json({ error: 'Only the owner can replace this game file.' });
+    await bucket.file(game.storagePath).save(req.file.buffer, {
+      resumable: false,
+      metadata: { contentType: 'application/xml', cacheControl: 'private, max-age=0' }
+    });
+    await ref.update({ size: req.file.size, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    res.json({ ok: true, id, size: req.file.size });
+  } catch (error) {
+    console.error('[games] replacement failed:', error.message);
+    res.status(500).json({ error: 'Could not replace the game file.' });
+  }
+});
+
+app.get('/api/games/:id/content', async (req, res) => {
+  if (!firebaseReady) return res.status(503).json({ error: 'Game storage is unavailable.' });
+  const id = clean(req.params.id, 80);
+  try {
+    const ref = firestore.collection('Games').doc(id);
+    const doc = await ref.get();
+    if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+    const game = doc.data();
+    if ((game.visibility || 'public') === 'private') {
+      const decoded = await verifySession(req);
+      if (!decoded || decoded.uid !== game.ownerUid) return res.status(404).json({ error: 'Game not found.' });
+    }
+    const [bytes] = await bucket.file(game.storagePath).download();
+    res.set('Content-Type', 'application/xml; charset=utf-8');
+    res.set('Cache-Control', 'private, no-store');
+    res.send(bytes);
+  } catch (error) {
+    console.error('[games] content fetch failed:', error.message);
+    res.status(500).json({ error: 'Could not load this game file.' });
+  }
+});
+
+app.post('/api/games/:id/shutdown', requireUser, async (req, res) => {
+  const id = clean(req.params.id, 80);
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Invalid game ID.' });
+  try {
+    const doc = await firestore.collection('Games').doc(id).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
+    const game = doc.data();
+    if (game.ownerUid !== req.user.uid) return res.status(403).json({ error: 'Only the game owner can shut down its servers.' });
+    let stopped = 0;
+    for (const room of [...rooms.values()]) {
+      if (room.gameId !== id && room.place !== id && room.place !== game.title) continue;
+      for (const player of [...room.players.values()]) {
+        clients.delete(player.ws);
+        send(player.ws, { t: 'serverShutdown', reason: 'The game owner shut down this game server.' });
+        if (player.ws.readyState === WebSocket.OPEN) player.ws.close(4003, 'Game server shut down');
+      }
+      room.players.clear();
+      rooms.delete(room.id);
+      stopped++;
+    }
+    res.json({ ok: true, stopped });
+  } catch (error) {
+    console.error('[games] shutdown failed:', error.message);
+    res.status(500).json({ error: 'Could not shut down this game\'s servers.' });
   }
 });
 
