@@ -437,36 +437,37 @@
         }).catch(function () {});
       }
 
-      if (typeof window.RBLXstartNetworkGame === 'function') {
-        hideAll();
+      // The relay welcome is not the destination: the 3D client is. In some
+      // deployments the multiplayer script can receive the welcome just
+      // before main.js publishes RBLXstartNetworkGame, so wait briefly for
+      // the game engine instead of falling back to the old waiting-room UI.
+      hideAll();
+      var launchPayload = {
+        mode: state.mode === 'host' ? 'host' : 'client',
+        headless: state.mode === 'host' && state.headless,
+        session: state.session
+      };
+      (async function launch3DWorld() {
+        var deadline = Date.now() + 12000;
+        while (typeof window.RBLXstartNetworkGame !== 'function' && Date.now() < deadline) {
+          await new Promise(function (resolve) { setTimeout(resolve, 50); });
+        }
+        if (typeof window.RBLXstartNetworkGame !== 'function') {
+          console.error('[multiplayer] 3D game loader was not registered by js/main.js');
+          state.autoLaunchStarted = false;
+          show(els.modePicker, true);
+          if (els.modeHint) els.modeHint.textContent = 'Connected to the server, but the 3D game engine did not load. Refresh the game client and try again.';
+          return;
+        }
         try {
-          var started = window.RBLXstartNetworkGame({
-            mode: state.mode === 'host' ? 'host' : 'client',
-            headless: state.mode === 'host' && state.headless,
-            session: state.session
-          });
-          if (started && typeof started.catch === 'function') {
-            started.catch(function (err) {
-              console.error('[multiplayer] game start failed:', err);
-              show(els.roomLobby, true);
-              setStatus(els.lobbyStatus, err && err.message ? err.message : 'The game could not be loaded.');
-            });
-          }
+          await window.RBLXstartNetworkGame(launchPayload);
         } catch (err) {
           console.error('[multiplayer] game start failed:', err);
-          show(els.roomLobby, true);
-          setStatus(els.lobbyStatus, err && err.message ? err.message : 'The game could not be loaded.');
+          state.autoLaunchStarted = false;
+          show(els.modePicker, true);
+          if (els.modeHint) els.modeHint.textContent = err && err.message ? err.message : 'The 3D game could not be loaded.';
         }
-        return;
-      }
-
-      show(els.modePicker, false);
-      show(els.serverBrowser, false);
-      show(els.roomLobby, true);
-      renderLobby();
-      setStatus(els.lobbyStatus, state.mode === 'host'
-        ? 'Room created. Waiting for players.'
-        : 'Joined the room.');
+      })();
       return;
     }
 
