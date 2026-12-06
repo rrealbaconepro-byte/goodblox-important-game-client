@@ -5,8 +5,8 @@
  *
  * The join flow (main.js spawn) reads this: the name becomes the
  * character/chat/Player-list name and the BrickColor ids recolor
- * the rig (character.js applyBodyColors). Settings persist in
- * localStorage so they survive the reload "Exit" does.
+ * the rig (character.js applyBodyColors). Registered avatars are saved
+ * to the GoodBlox account API; guest edits last only for this session.
  * The "ROBLOX" logo is a tiny gravity bounce: free fall → squash
  * impulse on the invisible ground → damped spring + perfect
  * relaunch, so it keeps hopping up and down forever.
@@ -14,33 +14,30 @@
 (function(){
 "use strict";
 
-/* Defaults = the shipped character.rbxm rig: torso bc23 (Bright blue),
- * head/arms bc24 (Bright yellow), legs bc119 (Br. yellowish green). */
-var DEFAULTS={ name:'Player1', colors:{ head:24, torso:23, arms:24, legs:119 }, face:null };
+/* Guest default: white head with black torso, arms and legs. */
+var DEFAULTS={ name:'Player1', colors:{ head:1, torso:26, arms:26, legs:26 }, face:null, tshirt:null };
 
-try {
-  var saved=JSON.parse(localStorage.getItem('RBLXstartpage')||'null');
-  window.RBLXplayer=Object.assign({}, DEFAULTS, saved||{});
-  window.RBLXplayer.colors=Object.assign({}, DEFAULTS.colors, (saved&&saved.colors)||{});
-} catch(e){
-  window.RBLXplayer=Object.assign({}, DEFAULTS);
-}
-
+// Remove any old browser-only avatar copy. The account profile is authoritative.
+try { localStorage.removeItem('RBLXstartpage'); } catch(e){}
+window.RBLXplayer=JSON.parse(JSON.stringify(DEFAULTS));
+var avatarSaveTimer=null;
 function save(){
-  try { localStorage.setItem('RBLXstartpage', JSON.stringify(window.RBLXplayer)); } catch(e){}
-  // Keep the avatar attached to the signed-in GoodBlox account across devices.
-  if (window.GB_ACCOUNT && window.GB_ACCOUNT.username) {
-    var avatar = {
+  if (!(window.GB_ACCOUNT && window.GB_ACCOUNT.username)) return;
+  if (avatarSaveTimer) clearTimeout(avatarSaveTimer);
+  avatarSaveTimer=setTimeout(function(){
+    var avatar={
       colors: window.RBLXplayer.colors,
       face: window.RBLXplayer.face || null,
       tshirt: window.RBLXplayer.tshirt || null
     };
     fetch('/api/auth/avatar', {
-      method: 'PUT', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ avatar: avatar })
-    }).catch(function(){});
-  }
+      method:'PUT', credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({avatar:avatar})
+    }).then(function(response){
+      if (!response.ok) console.warn('[avatar] Account save failed:', response.status);
+    }).catch(function(error){ console.warn('[avatar] Account save failed:', error); });
+  }, 250);
 }
 
 function click(){
@@ -161,9 +158,7 @@ if (tabsEl && swEl){
 }
 
 /* --------------------------- Reset Avatar ------------------------------ */
-/* Restore the START defaults: shipped rig colors (torso bc23 Bright blue,
- * head/arms bc24 Bright yellow, legs bc119 Br. yellowish green), name
- * Player1, and no one-shot texture slot persisted. */
+/* Restore the GoodBlox guest defaults: white head and black body. */
 var resetBtn=document.getElementById('bodyReset');
 if (resetBtn){
   resetBtn.onclick=function(){
