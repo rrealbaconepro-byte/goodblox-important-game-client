@@ -206,6 +206,7 @@ function createRoom(ws, params) {
     place,
     gameId,
     hostId: crypto.randomUUID(),
+    maxPlayers: Math.max(1, Math.min(16, Number(ws.gbMaxPlayers) || 16)),
     players: new Map(),
     createdAt: Date.now()
   };
@@ -228,7 +229,7 @@ function createRoom(ws, params) {
     host: room.hostId,
     place: room.place,
     gameId: room.gameId,
-    max: ROOM_CAPACITY,
+    max: room.maxPlayers,
     players: roster(room)
   });
 }
@@ -245,7 +246,7 @@ function joinRoom(ws, params) {
   if (!room || room.place !== place || room.gameId !== gameId) {
     return fail(ws, 'ROOM_NOT_FOUND', 'That room no longer exists. Refresh the room list.');
   }
-  if (room.players.size >= ROOM_CAPACITY) {
+  if (room.players.size >= room.maxPlayers) {
     return fail(ws, 'ROOM_FULL', 'That room is full.');
   }
 
@@ -266,7 +267,7 @@ function joinRoom(ws, params) {
     host: room.hostId,
     place: room.place,
     gameId: room.gameId,
-    max: ROOM_CAPACITY,
+    max: room.maxPlayers,
     players: roster(room)
   });
   broadcastRoster(room);
@@ -658,6 +659,8 @@ app.get('/api/games', async (req, res) => {
         visibility: data.visibility || 'public',
         size: Number(data.size) || 0,
         playedCount: Number(data.playedCount) || 0,
+        maxPlayers: Math.max(1, Math.min(16, Number(data.maxPlayers) || 16)),
+        youtubeVideoId: typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : null,
         createdAt: timestampMillis(data.createdAt),
         updatedAt: timestampMillis(data.updatedAt || data.createdAt),
         thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : null
@@ -714,6 +717,9 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
     return res.status(415).json({ error: 'Upload an XML place (.rbxlx or .xml). Binary .rbxl conversion is not available yet.' });
   }
   const title = clean(req.body && req.body.title || path.basename(original, ext), 60) || 'Untitled place';
+  const maxPlayers = Math.max(1, Math.min(16, Number.parseInt(req.body && req.body.maxPlayers, 10) || 16));
+  const youtubeVideoId = clean(req.body && req.body.youtubeVideoId || '', 20);
+  if (youtubeVideoId && !/^[A-Za-z0-9_-]{11}$/.test(youtubeVideoId)) return res.status(400).json({ error: 'Invalid YouTube video ID.' });
   const id = crypto.randomUUID();
   const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
   const gameRef = firestore.collection('Games').doc(id);
@@ -722,6 +728,8 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
     await gameRef.set({
       title,
       description: clean(req.body && req.body.description || '', 500),
+      maxPlayers,
+      youtubeVideoId: youtubeVideoId || null,
       ownerUid: req.user.uid,
       ownerName: clean(req.user.name || 'GoodBlox Player', 40),
       storagePath,
@@ -732,7 +740,7 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     });
-    return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, size: req.file.size });
+    return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, size: req.file.size, maxPlayers, youtubeVideoId: youtubeVideoId || null });
   } catch (error) {
     console.error('[games] upload failed:', JSON.stringify({ id, storagePath, code: error.code || null, status: error.status || null, message: error.message }));
     try { await githubDeleteFile(storagePath, `Rollback failed GoodBlox upload ${id}`); } catch (cleanupError) { console.error('[games] GitHub upload cleanup failed:', cleanupError.message); }
@@ -764,7 +772,7 @@ app.get('/api/games/:id/servers', async (req, res) => {
     for (const room of rooms.values()) {
       if (room.gameId !== id && room.place !== id && room.place !== title) continue;
       if (!room.players.has(room.hostId)) continue;
-      servers.push({id:room.id, playerCount:room.players.size, maxPlayers:ROOM_CAPACITY,
+      servers.push({id:room.id, playerCount:room.players.size, maxPlayers:room.maxPlayers,
         players:Array.from(room.players.values(), p=>({id:p.id,name:p.name,host:p.id===room.hostId,avatar:p.avatar||null}))});
     }
     res.set('Cache-Control','no-store').json({servers});
@@ -790,6 +798,7 @@ app.get('/api/games/:id', async (req, res) => {
     }
     res.set('Cache-Control','no-store').json({id,type:'community',title:clean(g.title||'Untitled place',60),
       description:clean(g.description||'',500),ownerUid:g.ownerUid||null,ownerName:clean(g.ownerName||'Player',40),
+      maxPlayers:Math.max(1,Math.min(16,Number(g.maxPlayers)||16)),youtubeVideoId:typeof g.youtubeVideoId==='string'?g.youtubeVideoId:null,
       playedCount:Number(g.playedCount)||0,updatedAt:timestampMillis(g.updatedAt||g.createdAt),
       thumbnailUrl:typeof g.thumbnailUrl==='string'?g.thumbnailUrl:null,visibility:g.visibility||'public'});
   } catch(e) { console.error('[games] detail:',e.message); res.status(500).json({error:'Could not load game.'}); }
@@ -805,6 +814,8 @@ app.get('/api/my-games', requireUser, async (req, res) => {
         ownerUid: data.ownerUid, ownerName: clean(data.ownerName || req.user.name, 40),
         visibility: data.visibility || 'public', size: Number(data.size) || 0,
         playedCount: Number(data.playedCount) || 0,
+        maxPlayers: Math.max(1, Math.min(16, Number(data.maxPlayers) || 16)),
+        youtubeVideoId: typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : null,
         createdAt: timestampMillis(data.createdAt),
         updatedAt: timestampMillis(data.updatedAt || data.createdAt),
         thumbnailUrl: typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl : null
@@ -1037,7 +1048,7 @@ app.get('/rooms', (req, res) => {
       place: room.place,
       gameId: room.gameId,
       players: room.players.size,
-      max: ROOM_CAPACITY,
+      max: room.maxPlayers,
       hostName: room.players.get(room.hostId).name,
       playerList: roster(room)
     });
@@ -1105,6 +1116,7 @@ server.on('upgrade', async (req, socket, head) => {
       socket.destroy();
       return;
     }
+    req.gbMaxPlayers = 16;
     const builtInName = gameId.startsWith('builtin:') ? gameId.slice(8) : gameId;
     const isBuiltIn = readBuiltInGameNames().includes(builtInName) &&
       (gameId.startsWith('builtin:') || gameId === placeName);
@@ -1121,6 +1133,7 @@ server.on('upgrade', async (req, socket, head) => {
         return;
       }
       const game = gameDoc.data();
+      req.gbMaxPlayers = Math.max(1, Math.min(16, Number(game.maxPlayers) || 16));
       if ((game.visibility || 'public') === 'private' &&
           (!req.gbProfile || req.gbProfile.uid !== game.ownerUid)) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
@@ -1137,6 +1150,7 @@ server.on('upgrade', async (req, socket, head) => {
 
   wss.handleUpgrade(req, socket, head, ws => {
     ws.gbProfile = req.gbProfile;
+    ws.gbMaxPlayers = req.gbMaxPlayers || 16;
     wss.emit('connection', ws, url);
   });
 });
