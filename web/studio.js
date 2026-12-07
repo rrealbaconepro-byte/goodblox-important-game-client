@@ -47,6 +47,26 @@ $('publishForm').onsubmit=async e=>{e.preventDefault();const status=$('publishSt
 function setTool(t){tool=t;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));makeGizmo();setStatus(t[0].toUpperCase()+t.slice(1)+' tool selected');}
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('newPart').onclick=()=>appendPartXml('Part');$('newSphere').onclick=()=>appendPartXml('Sphere');$('newWedge').onclick=()=>appendPartXml('WedgePart');$('openBtn').onclick=()=>$('openFile').click();$('openFile').onchange=e=>{loadFile(e.target.files[0]);e.target.value='';};$('saveBtn').onclick=saveFile;$('publishBtn').onclick=publishOpen;$('cancelPublish').onclick=()=>$('publishDialog').close();$('testBtn').onclick=()=>{preview=!preview;$('testOverlay').hidden=!preview;$('testBtn').textContent=preview?'■':'▶';setStatus(preview?'Preview overlay active — simulation runtime not connected yet':'Returned to edit mode');};$('stopTest').onclick=()=>$('testBtn').click();$('refreshExplorer').onclick=renderExplorer;$('explorerSearch').oninput=e=>{const q=e.target.value.toLowerCase();for(const b of $('explorer').querySelectorAll('.treeItem'))b.hidden=!b.textContent.toLowerCase().includes(q);};$('undoBtn').onclick=()=>setStatus('Undo history is not available in this build yet');$('redoBtn').onclick=()=>setStatus('Redo history is not available in this build yet');$('fullscreenBtn').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.();};$('exitBtn').onclick=()=>location.href='/web/';$('toolboxToggle').onclick=()=>setStatus('Toolbox panel is not connected yet');$('editMode').onclick=()=>setStatus('Edit mode active');$('helpBtn').onclick=()=>alert('Select a part, choose Move/Rotate/Scale, then drag the coloured axis handles. Right-drag or Alt-drag to orbit. Shift-drag to pan. Mouse wheel to zoom.');
 window.addEventListener('keydown',e=>{if((e.key==='Delete'||e.key==='Backspace')&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName))deleteSelected();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();saveFile();}});
-function frame(){requestAnimationFrame(frame);if(renderer&&scene&&camera)renderer.render(scene,camera);}
-try{initRenderer();resize();new ResizeObserver(resize).observe(viewport);window.addEventListener('resize',resize);buildWorld(blankXml(),null);cameraUpdate();$('engineStatus').textContent='RBLX G3D · WorldBuilder';frame();}catch(e){console.error(e);setStatus('Renderer startup failed: '+e.message);}
+function frame(){requestAnimationFrame(frame);if(renderer&&scene&&camera){try{renderer.render(scene,camera);}catch(e){console.error('[GoodBlox Studio render]',e);setStatus('Render error: '+e.message);}}}
+try{
+  initRenderer();
+  resize();
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(viewport);
+  window.addEventListener('resize',resize);
+  buildWorld(blankXml(),null);
+  if (!world || !world.partLook || world.partLook.size < 1) throw new Error('The GoodBlox world loader did not create the starter baseplate.');
+  world.setCamera(camera);
+  cameraUpdate();
+  $('engineStatus').textContent='GoodBlox G3D engine · '+world.partLook.size+' part(s)';
+  setStatus('Ready · GoodBlox engine loaded · '+world.partLook.size+' part(s)');
+  frame();
+}catch(e){
+  console.error('[GoodBlox Studio startup]',e);
+  $('engineStatus').textContent='ENGINE ERROR';
+  setStatus('Preview could not start: '+(e&&e.message?e.message:String(e)));
+  const note=document.createElement('div');
+  note.style.cssText='position:absolute;inset:12px auto auto 12px;max-width:560px;padding:10px 14px;background:#fff4d6;border:1px solid #9a6b22;color:#241900;font:12px Tahoma;z-index:20';
+  note.textContent='GoodBlox preview failed to initialize: '+(e&&e.message?e.message:String(e))+'. Open Safari Develop → Show JavaScript Console for the full error.';
+  viewport.appendChild(note);
+}
 })();
