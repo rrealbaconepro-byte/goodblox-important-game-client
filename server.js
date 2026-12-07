@@ -1,4 +1,3 @@
-
 'use strict';
 
 /*
@@ -31,7 +30,6 @@ const MAX_ROOMS = 500;
 // Keep FIREBASE_SERVICE_ACCOUNT private in Render.
 let firebaseReady = false;
 let firestore = null;
-let bucket = null;
 try {
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
     const credential = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
@@ -40,11 +38,68 @@ try {
       storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'goodblox-7f743.firebasestorage.app'
     });
     firestore = admin.firestore();
-    bucket = admin.storage().bucket();
     firebaseReady = true;
   }
 } catch (error) {
   console.error('[firebase] initialization failed:', error.message);
+}
+
+// Private GitHub repository storage. Configure these as Render environment variables.
+const GH_OWNER = process.env.GITHUB_OWNER || 'rrealbaconepro-byte';
+const GH_REPO = process.env.GITHUB_REPO || 'goodblox-game-storage';
+const GH_BRANCH = process.env.GITHUB_BRANCH || 'main';
+const GH_TOKEN = process.env.GITHUB_TOKEN || '';
+const GH_API = 'https://api.github.com';
+function githubReady() { return Boolean(GH_TOKEN && GH_OWNER && GH_REPO && GH_BRANCH); }
+function githubHeaders(accept = 'application/vnd.github+json') {
+  if (!githubReady()) throw new Error('GitHub storage is not configured.');
+  return { Authorization: `Bearer ${GH_TOKEN}`, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'GoodBlox-Game-Storage' };
+}
+function githubPath(filePath) { return String(filePath).split('/').map(encodeURIComponent).join('/'); }
+async function githubRequest(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { ...githubHeaders(), ...(options.headers || {}) } });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    const error = new Error(`GitHub storage request failed (${response.status}): ${body.slice(0, 500)}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.status === 204 ? null : response.json();
+}
+async function githubGetMetadata(filePath) {
+  const url = `${GH_API}/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/contents/${githubPath(filePath)}?ref=${encodeURIComponent(GH_BRANCH)}`;
+  const response = await fetch(url, { headers: githubHeaders() });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(`GitHub metadata lookup failed (${response.status}): ${body.slice(0, 300)}`);
+  }
+  return response.json();
+}
+async function githubPutFile(filePath, buffer, message) {
+  const existing = await githubGetMetadata(filePath);
+  const body = { message, content: Buffer.from(buffer).toString('base64'), branch: GH_BRANCH };
+  if (existing && existing.sha) body.sha = existing.sha;
+  return githubRequest(`${GH_API}/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/contents/${githubPath(filePath)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+}
+async function githubReadFile(filePath) {
+  const url = `${GH_API}/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/contents/${githubPath(filePath)}?ref=${encodeURIComponent(GH_BRANCH)}`;
+  const response = await fetch(url, { headers: githubHeaders('application/vnd.github.raw') });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(`GitHub file read failed (${response.status}): ${body.slice(0, 300)}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+async function githubDeleteFile(filePath, message) {
+  const existing = await githubGetMetadata(filePath);
+  if (!existing) return;
+  await githubRequest(`${GH_API}/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/contents/${githubPath(filePath)}`, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, sha: existing.sha, branch: GH_BRANCH })
+  });
 }
 
 const upload = multer({
@@ -647,7 +702,7 @@ app.get('/api/games', async (req, res) => {
 // the Firebase ID token; Admin SDK writes the XML file to Storage and metadata
 // to Firestore, avoiding fragile client-side Storage reference construction.
 app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
-  if (!bucket) return res.status(503).json({ error: 'Game storage is not configured.' });
+  if (!githubReady()) return res.status(503).json({ error: 'GitHub game storage is not configured on the server.' });
   if (!req.file) return res.status(400).json({ error: 'Choose an XML .rbxlx place file.' });
   if (req.file.size < 16 || req.file.size > 32 * 1024 * 1024) {
     return res.status(413).json({ error: 'Game files must be between 16 bytes and 32 MB.' });
@@ -662,23 +717,8 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
   const id = crypto.randomUUID();
   const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
   const gameRef = firestore.collection('Games').doc(id);
-  const requestId = crypto.randomUUID();
-  let failedStage = 'storage-save';
   try {
-    console.info('[games] upload started', JSON.stringify({
-      requestId,
-      uid: String(req.user.uid),
-      fileSize: req.file.size,
-      format: 'rbxlx'
-    }));
-
-    await bucket.file(storagePath).save(req.file.buffer, {
-      resumable: false,
-      validation: 'crc32c',
-      metadata: { contentType: 'application/xml; charset=utf-8', cacheControl: 'private, no-store' }
-    });
-
-    failedStage = 'firestore-write';
+    await githubPutFile(storagePath, req.file.buffer, `Upload GoodBlox game ${id}`);
     await gameRef.set({
       title,
       description: clean(req.body && req.body.description || '', 500),
@@ -692,45 +732,12 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     });
-
-    console.info('[games] upload completed', JSON.stringify({ requestId, gameId: id }));
     return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, size: req.file.size });
   } catch (error) {
-    const diagnostic = {
-      requestId,
-      stage: failedStage,
-      code: error && error.code ? String(error.code) : 'UNKNOWN',
-      message: error && error.message ? String(error.message).slice(0, 1000) : 'No error message',
-      statusCode: error && (error.statusCode || error.status) ? String(error.statusCode || error.status) : null,
-      details: error && error.details ? String(error.details).slice(0, 500) : null
-    };
-    console.error('[games] upload failed', JSON.stringify(diagnostic));
-
-    try {
-      await bucket.file(storagePath).delete({ ignoreNotFound: true });
-    } catch (cleanupError) {
-      console.warn('[games] storage cleanup failed', JSON.stringify({
-        requestId,
-        code: cleanupError && cleanupError.code ? String(cleanupError.code) : 'UNKNOWN',
-        message: cleanupError && cleanupError.message ? String(cleanupError.message).slice(0, 500) : 'No error message'
-      }));
-    }
-    try {
-      await gameRef.delete();
-    } catch (cleanupError) {
-      console.warn('[games] firestore cleanup failed', JSON.stringify({
-        requestId,
-        code: cleanupError && cleanupError.code ? String(cleanupError.code) : 'UNKNOWN',
-        message: cleanupError && cleanupError.message ? String(cleanupError.message).slice(0, 500) : 'No error message'
-      }));
-    }
-
-    return res.status(500).json({
-      error: `Game upload failed during ${failedStage} (reference ${requestId}).`,
-      requestId,
-      stage: failedStage,
-      code: diagnostic.code
-    });
+    console.error('[games] upload failed:', JSON.stringify({ id, storagePath, code: error.code || null, status: error.status || null, message: error.message }));
+    try { await githubDeleteFile(storagePath, `Rollback failed GoodBlox upload ${id}`); } catch (cleanupError) { console.error('[games] GitHub upload cleanup failed:', cleanupError.message); }
+    try { await gameRef.delete(); } catch (_) {}
+    return res.status(500).json({ error: 'GitHub could not store this game. Check the Render logs for the [games] upload failed entry.' });
   }
 });
 
@@ -871,7 +878,7 @@ app.patch('/api/games/:id', requireUser, async (req, res) => {
 
 
 app.put('/api/games/:id/thumbnail', requireUser, upload.single('thumbnail'), async (req,res)=>{
-  if (!bucket) return res.status(503).json({error:'Game storage is not configured.'});
+  if (!githubReady()) return res.status(503).json({error:'GitHub game storage is not configured on the server.'});
   const id=clean(req.params.id,80);
   if(!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({error:'Invalid game ID.'});
   if(!req.file) return res.status(400).json({error:'Choose a thumbnail image.'});
@@ -883,15 +890,15 @@ app.put('/api/games/:id/thumbnail', requireUser, upload.single('thumbnail'), asy
     if(!doc.exists)return res.status(404).json({error:'Game not found.'});
     if(doc.data().ownerUid!==req.user.uid)return res.status(403).json({error:'Only the owner can change this thumbnail.'});
     const storagePath=`GameThumbnails/${req.user.uid}/${id}${ext}`;
-    await bucket.file(storagePath).save(req.file.buffer,{resumable:false,metadata:{contentType:types[ext],cacheControl:'public,max-age=300'}});
-    const [url]=await bucket.file(storagePath).getSignedUrl({action:'read',expires:Date.now()+10*365*24*60*60*1000});
-    await ref.update({thumbnailUrl:url,thumbnailStoragePath:storagePath,updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+    await githubPutFile(storagePath, req.file.buffer, `Update GoodBlox thumbnail ${id}`);
+    const url = `/api/games/${id}/thumbnail`;
+    await ref.update({thumbnailUrl:url,thumbnailStoragePath:storagePath,thumbnailContentType:types[ext],updatedAt:admin.firestore.FieldValue.serverTimestamp()});
     res.json({ok:true,thumbnailUrl:url});
   }catch(e){console.error('[games] thumbnail:',e.message);res.status(500).json({error:'Could not update thumbnail.'});}
 });
 
 app.put('/api/games/:id/file', requireUser, upload.single('game'), async (req, res) => {
-  if (!bucket) return res.status(503).json({error:'Game storage is not configured.'});
+  if (!githubReady()) return res.status(503).json({error:'GitHub game storage is not configured on the server.'});
   const id = clean(req.params.id, 80);
   if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Invalid game ID.' });
   if (!req.file) return res.status(400).json({ error: 'Choose a replacement .rbxlx file.' });
@@ -907,10 +914,7 @@ app.put('/api/games/:id/file', requireUser, upload.single('game'), async (req, r
     if (!doc.exists) return res.status(404).json({ error: 'Game not found.' });
     const game = doc.data();
     if (game.ownerUid !== req.user.uid) return res.status(403).json({ error: 'Only the owner can replace this game file.' });
-    await bucket.file(game.storagePath).save(req.file.buffer, {
-      resumable: false,
-      metadata: { contentType: 'application/xml', cacheControl: 'private, max-age=0' }
-    });
+    await githubPutFile(game.storagePath, req.file.buffer, `Replace GoodBlox game ${id}`);
     await ref.update({ size: req.file.size, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
     res.json({ ok: true, id, size: req.file.size });
   } catch (error) {
@@ -919,8 +923,29 @@ app.put('/api/games/:id/file', requireUser, upload.single('game'), async (req, r
   }
 });
 
+app.get('/api/games/:id/thumbnail', async (req, res) => {
+  if (!firebaseReady || !githubReady()) return res.status(503).end();
+  const id = clean(req.params.id, 80);
+  try {
+    const doc = await firestore.collection('Games').doc(id).get();
+    if (!doc.exists || !doc.data().thumbnailStoragePath) return res.status(404).end();
+    const game = doc.data();
+    if ((game.visibility || 'public') === 'private') {
+      const decoded = await verifySession(req);
+      if (!decoded || decoded.uid !== game.ownerUid) return res.status(404).end();
+    }
+    const bytes = await githubReadFile(game.thumbnailStoragePath);
+    res.set('Content-Type', game.thumbnailContentType || 'image/png');
+    res.set('Cache-Control', 'private, max-age=300');
+    res.send(bytes);
+  } catch (error) {
+    console.error('[games] thumbnail fetch failed:', error.message);
+    res.status(500).end();
+  }
+});
+
 app.get('/api/games/:id/content', async (req, res) => {
-  if (!firebaseReady || !bucket) return res.status(503).json({ error: 'Game storage is unavailable.' });
+  if (!firebaseReady || !githubReady()) return res.status(503).json({ error: 'Game storage is unavailable.' });
   const id = clean(req.params.id, 80);
   try {
     const ref = firestore.collection('Games').doc(id);
@@ -931,7 +956,7 @@ app.get('/api/games/:id/content', async (req, res) => {
       const decoded = await verifySession(req);
       if (!decoded || decoded.uid !== game.ownerUid) return res.status(404).json({ error: 'Game not found.' });
     }
-    const [bytes] = await bucket.file(game.storagePath).download();
+    const bytes = await githubReadFile(game.storagePath);
     res.set('Content-Type', 'application/xml; charset=utf-8');
     res.set('Cache-Control', 'private, no-store');
     res.send(bytes);
@@ -979,7 +1004,8 @@ app.delete('/api/games/:id', requireUser, async (req, res) => {
     if (doc.data().ownerUid !== req.user.uid) {
       return res.status(403).json({ error: 'Only the owner can delete this game.' });
     }
-    await bucket.file(doc.data().storagePath).delete({ ignoreNotFound: true });
+    if (doc.data().storagePath) await githubDeleteFile(doc.data().storagePath, `Delete GoodBlox game ${req.params.id}`);
+    if (doc.data().thumbnailStoragePath) await githubDeleteFile(doc.data().thumbnailStoragePath, `Delete GoodBlox thumbnail ${req.params.id}`);
     await ref.delete();
     res.json({ ok: true });
   } catch (error) {
@@ -1156,6 +1182,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Goodblox server listening on ${PORT}`);
   console.log(`Serving client from ${WEB_DIR} at /web/`);
   console.log('Relay: GET /rooms?place=... and WSS /play?v=1&mode=host|join');
+  console.log('[storage] GitHub repository storage:', githubReady() ? `${GH_OWNER}/${GH_REPO}@${GH_BRANCH}` : 'NOT CONFIGURED');
 });
 
 function shutdown() {
