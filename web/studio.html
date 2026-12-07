@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob: data:; frame-src https://www.youtube-nocookie.com">
-<title>GoodBlox Studio</title><link rel="stylesheet" href="studio.css"></head>
+<title>GoodBlox Studio</title><link rel="stylesheet" href="studio.css?v=gbx-studio-20261207-2"></head>
 <body>
 <div class="menubar"><a class="appname" href="/web/">GoodBlox Studio</a><nav id="menus"><button data-menu="File">File</button><button data-menu="Edit">Edit</button><button data-menu="View">View</button><button data-menu="Insert">Insert</button><button data-menu="Format">Format</button><button data-menu="Tools">Tools</button><button data-menu="Window">Window</button><button data-menu="Help">Help</button></nav><span class="windowtitle">[Place1]</span></div>
 <div class="toolbar">
@@ -16,10 +16,10 @@
 <main class="viewportPanel"><div class="viewportTools"><button id="toolboxToggle">Toolbox</button><span class="vsep"></span><button id="editMode">Edit Mode</button><span class="vsep"></span><button id="helpBtn">Help...</button><span class="grow"></span><button id="fullscreenBtn">Fullscreen</button><button id="exitBtn">Exit</button></div><div id="viewport"><canvas id="scene"></canvas><div id="testOverlay" hidden><b>TEST PLAY</b><button id="stopTest">■ Stop</button><span>Preview mode</span></div><div id="toolHint">Select a part to edit it · Drag the coloured handles to transform</div></div><div class="statusbar"><span id="status">Ready</span><span id="objectCount">0 objects</span><span id="engineStatus">G3D renderer</span></div></main>
 <aside class="dock"><section class="dockSection explorerDock"><div class="dockTitle"><b>Explorer</b><span>⌃　×</span></div><div class="explorerToolbar"><button id="refreshExplorer">↻</button><input id="explorerSearch" placeholder="Filter workspace..."></div><div id="explorer" class="explorer"></div></section><section class="dockSection propertiesDock"><div class="dockTitle"><b>Properties</b><span>⌃　×</span></div><div id="properties" class="properties"><p class="muted">Select an object to view its properties.</p></div></section></aside>
 </div>
-<div class="bottomStatus"><span id="bottomMessage">GoodBlox Studio · Classic editor layout</span><span>0 errors</span></div>
+<div class="bottomStatus"><span id="bottomMessage">GoodBlox Studio · Classic editor · build 2026.12.07.2</span><span>0 errors</span></div>
 <dialog id="publishDialog"><form id="publishForm"><h2>Publish to GoodBlox</h2><label>Game name<input id="gameName" maxlength="60" required placeholder="My awesome game"></label><label>Description (optional)<textarea id="gameDescription" maxlength="500" rows="3"></textarea></label><label>Thumbnail (optional)<input id="gameThumbnail" type="file" accept="image/png,image/jpeg,image/webp"></label><label>YouTube video URL (optional)<input id="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=..."></label><div class="dialogActions"><button type="button" id="cancelPublish">Cancel</button><button class="publish" type="submit">Publish game</button></div><p id="publishStatus" role="status"></p></form></dialog>
 <!-- The same rendering, XML parsing, assets, and world-building modules used by the game client. -->
 <script src="lib/three.min.js"></script>
 <script src="js/g3d.js"></script><script src="js/brickcolors.js"></script><script src="js/xmlplace.js"></script><script src="js/mesh.js"></script><script src="js/audio.js"></script><script src="js/coreAssets.js"></script><script src="js/fonts.js"></script><script src="js/skyAssets.js"></script><script src="js/headmesh.js"></script><script src="js/world.js"></script>
-<script src="studio.js"></script>
+<script src="studio.js?v=gbx-studio-20261207-2"></script>
 </body></html>
