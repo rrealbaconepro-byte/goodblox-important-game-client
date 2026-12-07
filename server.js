@@ -642,6 +642,54 @@ app.get('/api/games', async (req, res) => {
 });
 
 
+// Create a community game through the authenticated server. The browser sends
+// the Firebase ID token; Admin SDK writes the XML file to Storage and metadata
+// to Firestore, avoiding fragile client-side Storage reference construction.
+app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
+  if (!bucket) return res.status(503).json({ error: 'Game storage is not configured.' });
+  if (!req.file) return res.status(400).json({ error: 'Choose an XML .rbxlx place file.' });
+  if (req.file.size < 16 || req.file.size > 32 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Game files must be between 16 bytes and 32 MB.' });
+  }
+  const original = String(req.file.originalname || 'game.rbxlx').slice(0, 120);
+  const ext = path.extname(original).toLowerCase();
+  const head = req.file.buffer.subarray(0, 512).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+  if (!['.rbxlx', '.xml'].includes(ext) || !/^(?:<\?xml[\s\S]*?<roblox\b|<roblox\b)/i.test(head)) {
+    return res.status(415).json({ error: 'Upload an XML place (.rbxlx or .xml). Binary .rbxl conversion is not available yet.' });
+  }
+  const title = clean(req.body && req.body.title || path.basename(original, ext), 60) || 'Untitled place';
+  const id = crypto.randomUUID();
+  const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
+  const gameRef = firestore.collection('Games').doc(id);
+  try {
+    await bucket.file(storagePath).save(req.file.buffer, {
+      resumable: false,
+      validation: 'crc32c',
+      metadata: { contentType: 'application/xml; charset=utf-8', cacheControl: 'private, no-store' }
+    });
+    await gameRef.set({
+      title,
+      description: clean(req.body && req.body.description || '', 500),
+      ownerUid: req.user.uid,
+      ownerName: clean(req.user.name || 'GoodBlox Player', 40),
+      storagePath,
+      size: req.file.size,
+      format: 'rbxlx',
+      visibility: 'public',
+      playedCount: 0,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+    return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, size: req.file.size });
+  } catch (error) {
+    console.error('[games] upload failed:', error.code || error.message);
+    try { await bucket.file(storagePath).delete({ ignoreNotFound: true }); } catch (_) {}
+    try { await gameRef.delete(); } catch (_) {}
+    return res.status(500).json({ error: 'Firebase could not save this game. Please try again.' });
+  }
+});
+
+
 app.get('/api/games/:id/servers', async (req, res) => {
   if (!firebaseReady) return res.status(503).json({ error: 'Game library is not configured.' });
   const id = clean(req.params.id, 100);
