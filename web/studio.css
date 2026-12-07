@@ -2,3 +2,22 @@
 
 /* Studio preview visibility fix: keep the viewport and dock measurable. */
 .studioLayout{height:calc(100dvh - 98px);min-height:220px}.viewportPanel{height:100%;min-height:0}.dock{height:100%;min-height:0}#viewport{height:100%;min-height:180px;overflow:hidden}#scene{position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(#9bbbd5 0 42%,#6e9e55 42% 100%)}#engineStatus{font-weight:bold}
+
+/* Mobile play controls and camera dolly */
+.cameraZoom{position:absolute;right:10px;bottom:12px;z-index:8;display:flex;flex-direction:column;gap:5px}
+.cameraZoom button{width:34px;height:34px;font-size:20px;line-height:1;background:rgba(245,245,245,.94);border:1px solid #777;color:#111;box-shadow:0 1px 3px #0005}
+#mobileControls{position:absolute;inset:auto 0 12px 0;z-index:12;display:flex;align-items:flex-end;justify-content:space-between;padding:0 16px;pointer-events:none}
+#mobileControls[hidden]{display:none}
+.movePad{width:132px;height:132px;border-radius:50%;background:transparent;display:grid;place-items:center;pointer-events:auto;touch-action:none}
+.movePadRing{width:112px;height:112px;border-radius:50%;border:2px solid #ffffff99;background:#17202a66;display:grid;place-items:center;box-shadow:inset 0 0 18px #0005}
+.moveNub{width:48px;height:48px;border-radius:50%;background:#e8edf0dd;border:2px solid #66717b;box-shadow:0 2px 6px #0006;transform:translate(0,0)}
+.mobileActionStack{display:flex;flex-direction:column;gap:10px;pointer-events:auto;align-items:center}
+.mobileAction{width:62px;height:62px;border-radius:50%;font-size:23px;background:#e8edf0e8;color:#18212b;border:2px solid #687786;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;touch-action:none}
+.mobileAction small{font-size:8px;font-weight:bold}.mobileAction:disabled{opacity:.45}
+#viewport{touch-action:none;position:relative}.cameraZoom{pointer-events:auto}
+@media (pointer:coarse),(max-width:760px){.cameraZoom{right:12px;bottom:154px}.cameraZoom button{width:40px;height:40px}.mobileAction{width:68px;height:68px}.movePad{width:142px;height:142px}}
+@media(max-width:600px){.dock{display:none}.studioLayout{grid-template-columns:minmax(0,1fr)}.viewportPanel{min-width:0}.toolbar{overflow-x:auto}.menubar nav{overflow-x:auto}.windowtitle{display:none}.statusbar{font-size:10px}}
+
+#mobileControls[hidden],#playReticle[hidden]{display:none!important}#playReticle{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:7;color:#fff;font:bold 20px Arial;text-shadow:0 1px 3px #000;pointer-events:none}
+
+.mobilePanels{display:none}@media(max-width:600px){.mobilePanels{display:inline-block}.studioLayout{grid-template-columns:minmax(0,1fr)}.dock{display:none;position:absolute;z-index:20;right:0;top:80px;bottom:18px;width:min(78vw,300px);box-shadow:-5px 0 16px #0005}.dock.mobile-open{display:grid}.toolbar{max-width:100%;overflow-x:auto}.menubar nav{min-width:0;overflow-x:auto}}
