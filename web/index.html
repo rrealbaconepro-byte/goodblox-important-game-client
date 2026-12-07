@@ -1,31 +1,376 @@
-<!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob: data:; frame-src https://www.youtube-nocookie.com">
-<title>GoodBlox Studio</title><link rel="stylesheet" href="studio.css?v=gbx-studio-20261207-2"></head>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Content-Security-Policy: connections are limited to this page's
+     own origin, the Goodblox Render service, and the Goodblox custom domain.
+     The multiplayer relay must be served by the Render service at /rooms
+     and /play. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' wss://play.goodblox.xyz.ci https://play.goodblox.xyz.ci https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Play Roblox 0.3.368 (March 2007) in your browser</title>
+<meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, with your GoodBlox account.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roblox 0.3.368 browser port">
+<meta property="og:title" content="Play Roblox 0.3.368 (March 2007) in your browser">
+<meta property="og:description" content="A WebGL port of the 2007 Roblox client: Crossroads, Haunted Mansion, Happy Home in Robloxia and more, running in the browser with no install.">
+<meta property="og:url" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
+<meta property="og:image" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/images/banner2.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Play Roblox 0.3.368 (March 2007) in your browser">
+<meta name="twitter:description" content="A WebGL port of the 2007 Roblox client, playable in the browser with no install.">
+<meta name="twitter:image" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/images/banner2.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Roblox 0.3.368 (March 2007) browser port",
+  "url": "https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/",
+  "description": "Browser port of the March 2007 Roblox client (0.3.368.0), rebuilt in HTML, JavaScript and WebGL from the decompilation and shipped content.",
+  "applicationCategory": "Game",
+  "genre": "Sandbox",
+  "operatingSystem": "Any modern browser with WebGL",
+  "isBasedOn": "Roblox 0.3.368.0 (March 2007)",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<style>
+html.gb-quickplay #login{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#7b9db7;font-family:'Comic Sans MS','Comic Sans','Segoe UI',sans-serif}
+body{color:#111}
+.subtitle,.tip,.cfgRow label,.avatarLabel,.cfgHint,#openFile,.pl,.chatLine,.tool span,#chatLog{font-weight:normal}
+#loadingBar b,.partTabs span,.tshirtBtn{font-weight:bold}
+#view{position:fixed;inset:0}
+canvas.viewport{display:block;width:100%;height:100%}
+#tagLayer{display:none;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:20}
+#loadingBar{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:120;background:rgba(40,60,80,.55)}
+#loadingBar .box{background:#f0f0f0;border:1px solid #9aa9b8;padding:16px 26px;box-shadow:0 4px 22px rgba(0,0,0,.5)}
+#loadingBar b{color:#24405c}
+.pb{width:260px;height:16px;background:#d6dee7;border:1px solid #a4b2c0;margin-top:10px;overflow:hidden}
+.pb>div{height:100%;width:40%;background:linear-gradient(#84b3f2,#5d90d8);border-right:1px solid #4c74a8;animation:pblide 1.1s ease-in-out infinite alternate}
+@keyframes pblide{from{transform:translateX(-60%)}to{transform:translateX(160%)}}
+#accountGate{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;background:rgba(8,20,34,.78);backdrop-filter:blur(5px)}
+#accountGate[hidden]{display:none}
+.gateHeading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#accountGate .gateClose{flex:0 0 auto;padding:2px 9px;background:#e8eef5;color:#345;border-color:#a4b2c0;font-size:20px}
+.accountActionButtons{display:flex;gap:8px;flex-wrap:wrap;margin:7px 0}
+.accountActionButtons[hidden]{display:none}
+.accountActionButtons button{padding:7px 12px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;font-weight:bold;cursor:pointer}
+#accountGuestQuickButton{background:linear-gradient(#fdfdfd,#dde6f0);border-color:#a4b2c0;color:#345}
+
+#accountGate[hidden]{display:none}
+#accountGate .gateCard{width:min(390px,100%);box-sizing:border-box;padding:22px;background:linear-gradient(#fff,#e8eef5);border:1px solid #8fa3b6;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#29445e}
+#accountGate h2{margin:0 0 6px;font-size:22px;color:#29445e}
+#accountGate p{font-size:12px;line-height:1.5;color:#58718a}
+#accountGate input{display:block;width:100%;box-sizing:border-box;margin:9px 0;padding:10px;border:1px solid #9aabba;font:inherit;font-size:14px}
+#accountGate button{padding:9px 14px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;font-weight:bold;cursor:pointer}
+#accountGate button:disabled{opacity:.6;cursor:wait}
+#accountGate .gateActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+#accountGate .gateActions button{flex:1 1 120px}
+#accountLoginStatus{min-height:18px;color:#9b2c25;font-size:12px;margin-top:8px}
+#login{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;z-index:100;background:url('content/sky/null_plainsky512_up.jpg') center/cover,#18354f}
+#login .inner{margin:32px auto 56px;max-width:560px;width:92%;background:linear-gradient(#fdfdfd,#e8eef5);border:1px solid #8fa3b6;padding:20px 26px;box-shadow:0 6px 24px rgba(0,0,0,.6)}
+.titlelogo{font-weight:700;letter-spacing:1px;color:#e4443c;font-size:30px}
+.subtitle{color:#425d75;font-size:12px;margin-top:2px}
+.placeList{margin-top:14px;max-height:36vh;overflow:auto;border:1px solid #b3c1cf;background:#fff}
+#webglWarn{display:none;margin-top:12px;padding:9px 11px;border:1px solid #c46a5a;background:#fdecea;color:#7a2018;font-size:12px;line-height:1.55}
+#webglWarn b{display:block;font-size:13px;margin-bottom:2px}
+#webglWarn code{font-size:11px;background:#f6d7d2;padding:0 3px}
+#webglRetry{margin-top:7px;font-size:11.5px;padding:3px 9px;border:1px solid #a4b2c0;background:linear-gradient(#fdfdfd,#dde6f0);cursor:pointer;font-family:inherit}
+#webglRetry:hover{background:#dcebfb}
+.pl{padding:8px 12px;border-bottom:1px solid #e3e9ef;cursor:pointer;font-size:14px}
+.pl:hover{background:#dcebfb}
+#openFile{display:block;margin-top:10px;font-size:12px;color:#345}
+.tip{font-size:11px;color:#567;margin-top:12px;line-height:1.55}
+.titlelogo span{display:inline-block;transform-origin:50% 100%;will-change:transform}
+.avatarCfg{margin-top:12px;border-top:1px dashed #c3cfdb;padding-top:10px}
+.cfgRow{display:flex;align-items:center;gap:8px}
+.cfgRow label{font-size:12px;color:#425d75;white-space:nowrap}
+#userName{flex:1;min-width:0;border:1px solid #a4b2c0;padding:4px 7px;font-size:13px;font-family:inherit;background:#fff;outline:none;cursor:text}
+#userName:focus{border-color:#5c9be0}
+.partTabsRow{display:flex;align-items:center;gap:8px;margin-top:10px}
+.partTabs{display:flex;gap:4px;flex:1}
+.partTabs span{font-size:11.5px;padding:3px 9px;border:1px solid #a4b2c0;color:#345;cursor:pointer;background:linear-gradient(#fdfdfd,#dde6f0)}
+.partTabs span:hover{background:#dcebfb}
+.partTabs span.on{background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;border-color:#274a68;cursor:pointer}
+.partTabs span i{display:inline-block;width:13px;height:13px;margin-left:6px;vertical-align:-2px;border:1px solid rgba(0,0,0,.45);background:#ccc}
+.partTabs span.on i{border-color:rgba(0,0,0,.6)}
+.swatches{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:6px}
+.swatches i{display:block;aspect-ratio:1;border:1px solid rgba(0,0,0,.38);cursor:pointer}
+.swatches i:hover{outline:2px solid #24405c;outline-offset:-1px}
+.swatches i.on{outline:2px solid #e4443c;outline-offset:-1px}
+.cfgHint{font-size:10.5px;color:#789;margin-top:6px}
+.siteBanner{display:block;margin:-20px -26px 14px;width:calc(100% + 52px);height:auto;-webkit-user-drag:none}
+.dlCta{display:block;margin:16px auto 0;max-width:100%;height:auto;border:0;padding:0;background:none;cursor:pointer;-webkit-user-drag:none}
+.avatarRow{display:flex;align-items:center;gap:8px;margin-top:10px}
+.avatarLabel{font-size:12px;color:#425d75;white-space:nowrap}
+.tshirtBtn{font-size:11.5px;padding:3px 9px;border:1px solid #a4b2c0;color:#345;cursor:pointer;background:linear-gradient(#fdfdfd,#dde6f0);font-family:inherit}
+.tshirtBtn:hover{background:#dcebfb}
+.avatarShelf{display:flex;gap:6px;overflow-x:auto;padding:4px 2px 8px;margin-top:2px;scrollbar-color:#a4b2c0 #e6edf4}
+.avatarShelfItem{flex:0 0 62px;width:62px;height:62px;padding:3px;box-sizing:border-box;border:1px solid #a4b2c0;background:linear-gradient(#fdfdfd,#dde6f0);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.avatarShelfItem img{width:100%;height:100%;object-fit:contain;image-rendering:auto}
+.avatarShelfItem:hover{background:#dcebfb}
+.avatarShelfItem[aria-pressed="true"]{border:2px solid #316ac5;padding:2px;background:#cfe2fa}
+.avatarShelfNone{font-family:inherit;font-size:10px;color:#425d75}
+#menubar{display:none;position:fixed;top:0;left:0;z-index:42;height:24px;color:#333;font:11px Tahoma,'MS Sans Serif','Segoe UI',sans-serif;background:#d4d0c8;border:0;border-bottom:1px solid #9a9a9a;align-items:center;gap:0;cursor:default}
+#menubar span{display:flex;align-items:center;justify-content:flex-start;width:100px;height:100%;box-sizing:border-box;padding:0 10px;border-radius:0;white-space:nowrap}
+#menubar span:hover{background:#c8c8c8}
+#playerList{display:none;position:fixed;top:10px;right:10px;width:178px;z-index:43;background:rgba(120,120,120,0.6);padding:4px 6px 6px}
+#playerList b{display:block;font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45);margin-bottom:2px}
+#playerList .plrow{font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45)}
+#healthHud{display:none;position:fixed;top:200px;right:60px;width:10px;z-index:44;flex-direction:column;align-items:center;pointer-events:none}
+#healthBar{width:10px;height:100px;background:red;position:relative}
+#healthFill{position:absolute;left:0;right:0;bottom:0;height:100%;background:rgb(129,197,22)}
+#healthLabel{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:max-content;color:blue;font-size:18px;font-weight:400;line-height:20px;margin-top:7px;white-space:nowrap}
+#chatPanel{display:none;position:fixed;left:0;top:26px;z-index:50;width:auto;max-width:100vw}
+#chatLog{max-height:84px;overflow:hidden;font-size:12px;line-height:14px;padding:0;text-shadow:none}
+#chatLog .chatLine{display:flex;width:max-content;max-width:100vw;background:rgba(153,153,153,.6);padding:0 2px;line-height:14px;white-space:nowrap}
+#chatLog .chatLine b{flex:0 0 auto;min-width:16px;margin-right:4px;font-weight:normal}
+#chatLog .chatLine span{flex:0 0 auto;color:#fff}
+#chatInput{display:block;position:fixed;left:0;right:0;bottom:0;width:100%;height:28px;box-sizing:border-box;background:#b8b8b8;border:0;border-top:1px solid #777;color:#333;padding:4px 104px 4px 8px;font-size:13px;outline:none;font-family:inherit;z-index:52}
+#chatInput:focus{background:#c8c8c8}
+#chatInput:disabled{color:#666;background:#b0b0b0}
+#safeOnlyBtn{position:fixed;right:6px;bottom:4px;z-index:53;height:20px;min-width:92px;padding:0 7px;border:1px solid #8b8b8b;background:#d4d0c8;color:#111;font-family:inherit;font-size:11px;line-height:18px;cursor:pointer}
+#safeOnlyBtn[aria-pressed="true"]{background:#316ac5;border-color:#24405c;color:#fff}
+#safeOnlyBtn:hover{filter:brightness(1.05)}
+#safeChatBtn{position:fixed;left:8px;bottom:140px;z-index:53;width:32px;height:23px;padding:0;margin:0;border:0;background:transparent;cursor:pointer}
+#safeChatBtn img{width:32px;height:23px;display:block;-webkit-user-drag:none}
+#safeChatBtn:disabled{cursor:default}
+#safeChatPanel{position:fixed;left:6px;bottom:168px;min-width:196px;max-width:260px;max-height:60vh;overflow-y:auto;z-index:51;background:rgba(200,200,200,.94);border:1px solid #8b8b8b;box-shadow:0 2px 6px rgba(0,0,0,.35);padding:2px}
+#safeChatPanel .scTitle{font-weight:400;font-size:11px;color:#333;padding:3px 7px;border-bottom:1px solid #a6a6a6;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#safeChatPanel .scRow{display:block;width:100%;text-align:left;background:none;border:0;font:inherit;font-size:12.5px;color:#111;padding:3px 8px;cursor:pointer;white-space:nowrap}
+#safeChatPanel .scRow:hover,#safeChatPanel .scRow:focus{background:#316ac5;color:#fff;outline:none}
+#safeChatPanel .scBack{color:#345;font-size:11.5px}
+#notif{position:fixed;right:14px;bottom:140px;z-index:80;color:#fff;font-size:13px;font-weight:400;text-shadow:0 1px 3px #000;text-align:right}
+.noti{padding:3px 0;transition:opacity .5s}
+#hotbar{display:none;position:fixed;left:0;bottom:28px;z-index:45;gap:0}
+.tool{width:96px;height:96px;align-items:center;justify-content:center;position:relative;cursor:pointer;background:rgba(190,190,190,.5);border:0;display:flex}
+.tool:hover{background:rgba(220,220,220,.62)}
+.tool.active{background:rgba(240,240,240,.75)}
+.tool img{width:80px;height:80px;object-fit:contain;-webkit-user-drag:none}
+.tool b.toolName{display:flex;align-items:center;justify-content:center;width:82px;height:78px;text-align:center;font-family:'Comic Sans MS','Comic Sans',sans-serif;font-size:12px;font-weight:400;line-height:1.15;color:#000;text-shadow:0 1px 1px rgba(255,255,255,.5);overflow:hidden;word-break:break-word}
+.tool span{position:absolute;left:3px;bottom:3px;width:19px;height:19px;line-height:19px;text-align:center;font-size:12px;color:#222;background:#d4d0c8;border:1px solid #7f7f7f;text-shadow:none}
+#reportBtn{display:none;position:fixed;right:8px;bottom:94px;z-index:46;width:48px;height:48px;padding:0;border:0;background:transparent;cursor:pointer}
+#reportBtn img{width:48px;height:48px;display:block;-webkit-user-drag:none}
+#cameraControls{display:none;position:fixed;right:8px;bottom:36px;z-index:46;grid-template-columns:24px 24px;gap:5px}
+#cameraControls img{width:24px;height:24px;cursor:pointer;-webkit-user-drag:none}
+#cameraControls img:hover{filter:brightness(1.12)}
+#messageBox{display:none;position:fixed;inset:0 0 28px 0;z-index:70;align-items:center;justify-content:center;background:rgba(128,128,128,.5);font-size:14px;font-weight:400;color:#fff;text-shadow:2px 0 0 #000,-2px 0 0 #000,0 2px 0 #000,0 -2px 0 #000;transition:opacity .35s;text-align:center;pointer-events:none}
+#hintBox{display:none;position:fixed;left:0;right:0;bottom:28px;height:20px;z-index:69;background:#000;color:#fff;font-size:14px;font-weight:400;line-height:20px;text-align:center;text-shadow:none;overflow:hidden;white-space:nowrap;pointer-events:none}
+#perfWarn{display:none;position:fixed;left:50%;top:22vh;transform:translateX(-50%);z-index:71;max-width:86vw;padding:7px 16px;background:rgba(60,25,10,.8);border:1px solid #c46a5a;color:#ffd76a;font-size:15px;font-weight:400;text-align:center;text-shadow:0 2px 4px #111;transition:opacity .5s;cursor:pointer}
+body{cursor:url('content/textures/ArrowCursor.png') 39 40,auto}
+input{cursor:text}
+.netModal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:130;background:rgba(20,35,50,.55)}
+.netBox{width:min(430px,92vw);max-height:82vh;overflow:auto;box-sizing:border-box;background:linear-gradient(#fdfdfd,#e8eef5);border:1px solid #8fa3b6;box-shadow:0 6px 24px rgba(0,0,0,.55);padding:14px 16px;color:#111}
+.netBox.netWide{width:min(560px,94vw)}
+.netBox h3{margin:0 0 8px;font-size:15px;color:#24405c;font-weight:bold}
+.netHint{font-size:11px;color:#567;line-height:1.45}
+.netStatus{font-size:11.5px;color:#425d75;min-height:16px;margin:6px 0}
+.netButtons{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.netBtn{font-size:11.5px;padding:4px 12px;border:1px solid #a4b2c0;color:#345;cursor:pointer;background:linear-gradient(#fdfdfd,#dde6f0);font-family:inherit}
+.netBtn:hover{background:#dcebfb}
+.netBtn:disabled{opacity:.5;cursor:default}
+.netBtn.netPrimary{font-weight:bold;background:linear-gradient(#8fc3f2,#5c9be0);border-color:#274a68;color:#fff}
+.netBtn.netQuiet{background:transparent}
+#modeSolo{display:none!important}
+.sbHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.sbHead h3{margin:0}
+.sbActions{display:flex;gap:6px}
+.sbList{border:1px solid #b3c1cf;background:#fff;max-height:260px;overflow:auto;margin-top:4px}
+.sbRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;border-bottom:1px solid #e3e9ef;font-size:12px}
+.sbRow:last-child{border-bottom:0}
+.sbInfo{min-width:0;flex:1}
+.sbInfo b{display:block;font-size:12.5px;color:#24405c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sbInfo span{font-size:11px;color:#567}
+.sbEmpty{padding:14px 10px;font-size:12px;color:#567;text-align:center}
+.lobbyPlayers{border:1px solid #b3c1cf;background:#fff;margin:6px 0;max-height:200px;overflow:auto}
+.lobbyPlayer{padding:6px 9px;border-bottom:1px solid #e3e9ef;font-size:12px;color:#24405c}
+.lobbyPlayer:last-child{border-bottom:0}
+.lobbyPlayer b{font-size:12.5px}
+.lobbyPlayer span{color:#789;font-size:11px;margin-left:6px}
+#mobileControls{display:none;position:fixed;inset:0;z-index:90;pointer-events:none;user-select:none;-webkit-user-select:none}
+#mobileJoystick{position:absolute;left:max(22px,env(safe-area-inset-left));bottom:max(24px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;box-sizing:border-box;background:rgba(35,45,58,.28);border:2px solid rgba(255,255,255,.55);box-shadow:0 2px 8px rgba(0,0,0,.25);touch-action:none;pointer-events:auto}
+#mobileJoystick:before{content:"";position:absolute;inset:13px;border:1px solid rgba(255,255,255,.2);border-radius:50%}
+#mobileStick{position:absolute;left:36px;top:36px;width:56px;height:56px;border-radius:50%;box-sizing:border-box;background:rgba(235,240,246,.82);border:2px solid rgba(65,75,90,.75);box-shadow:0 2px 5px rgba(0,0,0,.3);pointer-events:none;transform:translate(0,0)}
+#mobileJump{position:absolute;right:max(28px,env(safe-area-inset-right));bottom:max(38px,env(safe-area-inset-bottom));width:82px;height:82px;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:rgba(65,135,220,.72);color:#fff;font:bold 13px Tahoma,sans-serif;text-shadow:0 1px 2px #234;box-shadow:0 3px 8px rgba(0,0,0,.3);touch-action:none;pointer-events:auto}
+#mobileJump:active{background:rgba(40,105,195,.9);transform:scale(.96)}
+@media(pointer:coarse){#mobileControls{display:block}}
+@media(max-width:520px){#mobileJoystick{width:118px;height:118px}#mobileStick{left:31px;top:31px;width:52px;height:52px}#mobileJump{width:74px;height:74px}}
+
+/* Four-second GoodBlox startup splash shown on every fresh page load. */
+#startupLoading{position:fixed;inset:0;z-index:20000;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#18334d,#315d80 55%,#18334d);color:#fff;opacity:1;visibility:visible;animation:startupDismiss .25s ease 4s forwards;pointer-events:auto}
+@keyframes startupDismiss{to{opacity:0;visibility:hidden;pointer-events:none}}
+#startupLoading .startupCard{width:min(360px,calc(100% - 48px));padding:28px 24px;text-align:center;background:rgba(8,22,38,.78);border:1px solid rgba(255,255,255,.3);box-shadow:0 12px 38px rgba(0,0,0,.35)}
+#startupLoading .startupLogo{font-size:34px;font-weight:bold;letter-spacing:2px;color:#ffdf72;text-shadow:0 2px 0 #7a4d16}
+#startupLoading .startupSub{margin-top:5px;font-size:12px;color:#d9e8f5}
+#startupLoading .startupTrack{height:12px;margin-top:22px;overflow:hidden;border:1px solid #9db5ca;background:#10273c}
+#startupLoading .startupTrack span{display:block;width:40%;height:100%;background:linear-gradient(90deg,#75b7f4,#d7ecff);animation:startupSweep .9s ease-in-out infinite alternate}
+@keyframes startupSweep{from{transform:translateX(-5%)}to{transform:translateX(155%)}}
+
+</style>
+</head>
+<script>(function(){try{var q=new URLSearchParams(location.search);if(q.has("game")||q.get("action")==="quickplay")document.documentElement.classList.add("gb-quickplay");}catch(e){}})();</script>
 <body>
-<div class="menubar"><a class="appname" href="/web/">GoodBlox Studio</a><nav id="menus"><button data-menu="File">File</button><button data-menu="Edit">Edit</button><button data-menu="View">View</button><button data-menu="Insert">Insert</button><button data-menu="Format">Format</button><button data-menu="Tools">Tools</button><button data-menu="Window">Window</button><button data-menu="Help">Help</button></nav><span class="windowtitle">[Place1]</span></div>
-<div class="toolbar">
-<button id="newPart" title="Insert Block">▧</button><button id="newSphere" title="Insert Sphere">◯</button><button id="newWedge" title="Insert Wedge">◢</button><i></i>
-<button id="undoBtn" title="Undo">↶</button><button id="redoBtn" title="Redo">↷</button><i></i>
-<button data-tool="select" class="tool active" title="Select">↖</button><button data-tool="move" class="tool" title="Move">✥</button><button data-tool="rotate" class="tool" title="Rotate">⟳</button><button data-tool="scale" class="tool" title="Scale">□</button><i></i>
-<label class="playerLimit">Players <select id="maxPlayers" aria-label="Maximum players"></select></label><button id="testBtn" class="run" title="Test Play">▶</button><button id="openBtn" title="Open XML place">📂</button><input id="openFile" type="file" accept=".rbxlx,.xml" hidden><button id="saveBtn" title="Save XML place">💾</button><button id="publishBtn" class="publish">Publish</button><button id="mobileDockToggle" class="mobilePanels">Panels</button>
+<div id="startupLoading" role="status" aria-live="polite">
+  <div class="startupCard">
+    <div class="startupLogo">GoodBlox</div>
+    <div class="startupSub">Loading your game client…</div>
+    <div class="startupTrack"><span></span></div>
+  </div>
 </div>
-<div class="workspaceTabs"><span class="tab active">GoodBlox</span><span class="tab">Place1</span><span class="tabfill"></span><span id="tabStatus">Ready</span></div>
-<div class="studioLayout">
-<main class="viewportPanel"><div class="viewportTools"><button id="toolboxToggle">Toolbox</button><span class="vsep"></span><button id="editMode">Edit Mode</button><span class="vsep"></span><button id="helpBtn">Help...</button><span class="grow"></span><button id="fullscreenBtn">Fullscreen</button><button id="exitBtn">Exit</button></div><div id="viewport"><canvas id="scene"></canvas><div id="testOverlay" hidden><b>TEST PLAY</b><button id="stopTest">■ Stop</button><span id="testHint">WASD / arrows to move · Space to jump · E to interact</span></div>
-<div id="playReticle" hidden aria-hidden="true">＋</div>
-<div id="mobileControls" hidden aria-label="Mobile play controls">
-  <div id="movePad" class="movePad" aria-label="Movement joystick"><div class="movePadRing"><div id="moveNub" class="moveNub"></div></div></div>
-  <div class="mobileActionStack"><button id="mobileJump" class="mobileAction">▲<small>JUMP</small></button><button id="mobileInteract" class="mobileAction" disabled>◎<small>INTERACT</small></button></div>
+
+<div id="view"></div>
+<div id="mobileControls" aria-label="Mobile game controls">
+  <div id="mobileJoystick" role="application" aria-label="Movement joystick"><div id="mobileStick"></div></div>
+  <button id="mobileJump" type="button" aria-label="Jump">JUMP</button>
 </div>
-<div class="cameraZoom"><button id="zoomIn" aria-label="Zoom in">＋</button><button id="zoomOut" aria-label="Zoom out">−</button></div><div id="toolHint">Select a part to edit it · Drag the coloured handles to transform</div></div><div class="statusbar"><span id="status">Ready</span><span id="objectCount">0 objects</span><span id="engineStatus">G3D renderer</span></div></main>
-<aside class="dock"><section class="dockSection explorerDock"><div class="dockTitle"><b>Explorer</b><span>⌃　×</span></div><div class="explorerToolbar"><button id="refreshExplorer">↻</button><input id="explorerSearch" placeholder="Filter workspace..."></div><div id="explorer" class="explorer"></div></section><section class="dockSection propertiesDock"><div class="dockTitle"><b>Properties</b><span>⌃　×</span></div><div id="properties" class="properties"><p class="muted">Select an object to view its properties.</p></div></section></aside>
+<canvas id="tagLayer" aria-hidden="true"></canvas>
+<div id="menubar">
+  <span id="menuToolbox">Toolbox</span><span id="menuEdit">Edit Mode</span><span id="menuHelp">Help...</span><span id="menuFullscreen">Fullscreen</span><span id="menuExit">Exit</span>
 </div>
-<div class="bottomStatus"><span id="bottomMessage">GoodBlox Studio · Classic editor · build 2026.12.07.2</span><span>0 errors</span></div>
-<dialog id="publishDialog"><form id="publishForm"><h2>Publish to GoodBlox</h2><label>Game name<input id="gameName" maxlength="60" required placeholder="My awesome game"></label><label>Description (optional)<textarea id="gameDescription" maxlength="500" rows="3"></textarea></label><label>Thumbnail (optional)<input id="gameThumbnail" type="file" accept="image/png,image/jpeg,image/webp"></label><label>YouTube video URL (optional)<input id="youtubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=..."></label><div class="dialogActions"><button type="button" id="cancelPublish">Cancel</button><button class="publish" type="submit">Publish game</button></div><p id="publishStatus" role="status"></p></form></dialog>
-<!-- The same rendering, XML parsing, assets, and world-building modules used by the game client. -->
+<div id="playerList"><b>Player List</b><div class="plrow">Player1</div></div>
+<div id="healthHud" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100">
+  <div id="healthBar"><div id="healthFill"></div></div><div id="healthLabel">Health</div>
+</div>
+<div id="chatPanel">
+  <div id="chatLog"></div>
+  <input id="chatInput" placeholder='To chat click here or press "/" key' maxlength="100" spellcheck="false">
+  <button type="button" id="safeOnlyBtn" class="safeOnlyBtn" aria-pressed="false" title="Only send and see Super Safe Chat phrases">Safe Chat</button>
+</div>
+<div id="notif"></div><div id="messageBox"></div><div id="hintBox"></div><div id="perfWarn" role="alert" title="Click to dismiss"></div><div id="hotbar"></div>
+<div id="cameraControls">
+  <img src="content/textures/CameraTiltUp.png" data-cam="tiltUp" alt="Tilt Up" title="Tilt Up">
+  <img src="content/textures/CameraZoomIn.png" data-cam="zoomIn" alt="Zoom In" title="Zoom In">
+  <img src="content/textures/CameraTiltDown.png" data-cam="tiltDown" alt="Tilt Down" title="Tilt Down">
+  <img src="content/textures/CameraZoomOut.png" data-cam="zoomOut" alt="Zoom Out" title="Zoom Out">
+</div>
+<button type="button" id="reportBtn" title="Report Abuse" aria-label="Report Abuse"><img src="content/textures/ReportAbuse.PNG" alt="Report"></button>
+<div id="loadingBar" style="display:none"><div class="box"><b>Joining game…</b><div class="pb"><div></div></div></div></div>
+<div id="login">
+  <div class="inner">
+    <img class="siteBanner" src="images/banner2.png" alt="ROBLOX the classic gear sandbox">
+    <div class="titlelogo"><span id="titleLogoBounce">ROBLOX</span></div>
+    <div class="subtitle">version 0.3.368 · browser port of the 2007 client · © 2007 ROBLOX Corporation</div>
+    <div id="webglWarn" role="alert">
+      <b>WebGL is disabled or unavailable</b>
+      This browser cannot create a WebGL context, so the 3D client cannot render.
+      Enable <b>hardware acceleration / WebGL</b> in your browser settings
+      (Chrome: Settings System Use hardware acceleration; Firefox: <code>about:config</code> <code>webgl.disabled</code>; Safari: Develop menu Experimental Features), then reload this page.
+      <div id="webglWarnDetail" style="margin-top:3px;font-size:11px"></div>
+      <button type="button" id="webglRetry">Reload and check again</button>
+    </div>
+    <div style="font-weight:bold;color:#425d75;margin:10px 0 4px">Browse</div>
+    <div class="placeList" id="placeList"><div class="pl" style="pointer-events:none;color:#778">Loading place list…</div></div>
+    <button type="button" id="changeCharacterButton" class="tshirtBtn" style="display:block;margin:7px 0 10px">Change Character</button>
+    <input type="file" id="openFile" accept=".rbxl,.rbxlx,.rbxm,.xml">
+    <section id="communityGameLibrary" style="margin:12px 0;padding:10px;border:1px solid #9aabba;background:#eef3f8;text-align:left">
+      <b>Community Games</b>
+      <div id="gameSignedIn" class="cfgHint">Checking sign-in…</div>
+      <div id="accountActionButtons" class="accountActionButtons" hidden>
+        <button type="button" id="accountLoginOpenButton">Log In</button>
+        <button type="button" id="accountGuestQuickButton">Continue as Guest</button>
+      </div>
+      <button type="button" id="gameSignOut" hidden>Sign out</button>
+      <input id="uploadGameTitle" maxlength="60" placeholder="Game title" style="display:block;margin:6px 0;width:100%;box-sizing:border-box">
+      <input type="file" id="uploadGameFile" accept=".rbxlx,.xml">
+      <button type="button" id="uploadGameButton" disabled>Upload a Game</button>
+      <a href="/web/studio.html" style="display:inline-block;margin:6px 0;padding:7px 12px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;text-decoration:none;font-weight:bold">Open GoodBlox Studio</a>
+      <a href="/web/studio.html" style="display:inline-block;margin:6px 0;padding:7px 12px;border:1px solid #426b94;background:linear-gradient(#8fc3f2,#5c9be0);color:#fff;text-decoration:none;font-weight:bold">Open GoodBlox Studio</a>
+      <button type="button" id="refreshCommunityGames">Refresh Games</button>
+      <div id="gameUploadStatus" class="cfgHint" role="status">Uploads accept XML .rbxlx places. Binary .rbxl conversion is not yet available.</div>
+      <div id="communityGames" aria-live="polite" class="cfgHint">Loading community games…</div>
+    </section>
+    <div class="cfgHint">Opening a place runs its embedded scripts. Only open files you trust.</div>
+    <div class="avatarCfg">
+      <div class="cfgRow"><label for="userName">GoodBlox Username:</label><input id="userName" maxlength="20" spellcheck="false" placeholder="Sign in required" disabled title="Your GoodBlox username is linked to your account and cannot be changed here."></div>
+      <div class="cfgHint">Your username is linked to your GoodBlox account and cannot be changed in the game client. Customize the avatar below.</div>
+      <div class="partTabsRow"><div class="partTabs" id="bodyPartTabs"></div><button type="button" id="bodyReset" class="tshirtBtn" title="Restore the GoodBlox default avatar: white head, black shirt and black pants.">Reset Avatar</button></div>
+      <div class="swatches" id="bodySwatches"></div>
+      <div class="cfgHint" id="bodyCfgHint">Pick a body part, then a brick color. Registered account changes are saved to your GoodBlox account.</div>
+      <div class="avatarRow"><span class="avatarLabel">Face:</span><span class="cfgHint">Classic + Homestead winners</span></div>
+      <div class="avatarShelf" id="faceShelf" aria-label="Face inventory"></div>
+      <div class="avatarRow"><span class="avatarLabel">T-Shirt:</span><span class="cfgHint">All free click to wear</span></div>
+      <div class="avatarShelf" id="tshirtShelf" aria-label="T-shirt inventory"></div>
+    </div>
+    <div class="tip">Or drag a 2007-era <b>.rbxlx/.rbxm</b> XML file here.<br>
+      Controls after joining: WASD + Space · right-drag to turn camera · wheel to zoom · <b>/</b> to chat · 1-9/0 tools.<br>
+      Everything is embedded: no install. <a href="about.html">About this port</a>.
+    </div>
+    <img class="dlCta" id="downloadCta" src="images/download.png" alt="FREE - Download and Play!" title="FREE - Download and Play!">
+  </div>
+</div>
+<div id="accountGate" hidden role="dialog" aria-modal="true" aria-labelledby="accountGateTitle">
+  <form class="gateCard" id="accountLoginForm">
+    <div class="gateHeading"><h2 id="accountGateTitle">Log in to GoodBlox</h2><button type="button" id="accountLoginCloseButton" class="gateClose" aria-label="Close login">×</button></div>
+    <p>Use the same username and password you use on <b>goodblox.xyz.ci</b>. Your username is fixed to your GoodBlox account.</p>
+    <label for="accountUsername">GoodBlox Username</label>
+    <input id="accountUsername" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" required>
+    <label for="accountPassword">Password</label>
+    <input id="accountPassword" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+    <div class="gateActions">
+      <button id="accountLoginButton" type="submit">Log In</button>
+    </div>
+    <div id="accountLoginStatus" role="status" aria-live="polite"></div>
+  </form>
+</div>
+<div id="modePicker" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modeTitle">
+  <div class="netBox"><h3 id="modeTitle">Play <span id="modePlace"></span></h3><div class="netHint">Choose how to play this place.</div>
+    <div class="netButtons"><button type="button" id="modeSolo" class="netBtn netPrimary">Play Solo</button><button type="button" id="modePlay" class="netBtn">Play</button><button type="button" id="modeCancel" class="netBtn netQuiet">Cancel</button></div>
+    <div id="modeHint" class="netHint" style="margin-top:8px"></div>
+  </div>
+</div>
+<div id="serverBrowser" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="sbTitle">
+  <div class="netBox netWide"><div class="sbHead"><h3 id="sbTitle">Servers · <span id="sbPlace"></span></h3>
+    <div class="sbActions"><button type="button" id="sbHost" class="netBtn netPrimary">Host &amp; Play</button><button type="button" id="sbHostNoPlayer" class="netBtn netQuiet" title="Host the room without a local character; keep this tab open and visible, because a hidden browser tab pauses the simulation.">Host (No Player)</button><button type="button" id="sbRefresh" class="netBtn netQuiet">Refresh</button></div>
+  </div><div id="sbStatus" class="netStatus"></div><div id="sbList" class="sbList"></div>
+    <div class="netButtons"><button type="button" id="sbBack" class="netBtn netQuiet">Back</button><span class="netHint">Peer-hosted rooms. No player IPs are exchanged.</span></div>
+  </div>
+</div>
+<div id="roomLobby" class="netModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="lobbyTitle">
+  <div class="netBox"><h3 id="lobbyTitle">Room · <span id="lobbyPlace"></span></h3><div id="lobbyRoom" class="netStatus"></div><div id="lobbyHost" class="netHint"></div><div id="lobbyPlayers" class="lobbyPlayers"></div><div id="lobbyStatus" class="netStatus"></div>
+    <div class="netHint">Peer-hosted. The host controls the game; leave if it looks wrong. Gameplay replication is the next build.</div>
+    <div class="netButtons"><button type="button" id="lobbyLeave" class="netBtn netQuiet">Leave</button></div>
+  </div>
+</div>
 <script src="lib/three.min.js"></script>
-<script src="js/g3d.js"></script><script src="js/brickcolors.js"></script><script src="js/xmlplace.js"></script><script src="js/mesh.js"></script><script src="js/audio.js"></script><script src="js/coreAssets.js"></script><script src="js/fonts.js"></script><script src="js/skyAssets.js"></script><script src="js/headmesh.js"></script><script src="js/world.js"></script><script src="js/character.js"></script><script src="js/physics.js"></script>
-<script src="studio.js?v=gbx-studio-20261207-3"></script>
-</body></html>
+<script src="js/g3d.js"></script>
+<script src="js/brickcolors.js"></script>
+<script src="js/xmlplace.js"></script>
+<script src="js/mesh.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/coreAssets.js"></script>
+<script src="js/fonts.js"></script>
+<script src="js/skyAssets.js"></script>
+<script src="js/headmesh.js"></script>
+<script src="js/world.js"></script>
+<script src="js/character.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/dynamics.js"></script>
+<script src="js/tools.js"></script>
+<script src="js/luaport.js"></script>
+<script src="js/rbxenv.js"></script>
+<script src="js/scriptport.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/safechat.js"></script>
+<script src="js/namepolicy.js"></script>
+<script src="js/faces.js"></script>
+<script src="js/tshirts.js"></script>
+<script src="js/safewords.js"></script>
+<script src="js/chatfilter.js"></script>
+<script src="js/startpage.js"></script>
+<script src="js/netconfig.js"></script>
+<script src="js/multiplayer.js"></script>
+<script src="js/netgame.js"></script>
+<script src="places/index.js"></script>
+<script src="js/main.js"></script>
+<script src="js/version.js"></script>
+<!-- Mobile controls run after main.js has created window.RBLXkeys. -->
+<script src="js/mobile-controls.js"></script>
+<!-- Firebase initialization is external so the site's CSP allows it. -->
+<script type="module" src="js/firebase-init.js"></script>
+<script type="module" src="js/account-auth.js"></script>
+<script type="module" src="js/firebase-games.js"></script>
+
+</body>
+</html>
