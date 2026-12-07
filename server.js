@@ -1,3 +1,4 @@
+
 'use strict';
 
 /*
@@ -661,12 +662,23 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
   const id = crypto.randomUUID();
   const storagePath = `Games/${req.user.uid}/${id}.rbxlx`;
   const gameRef = firestore.collection('Games').doc(id);
+  const requestId = crypto.randomUUID();
+  let failedStage = 'storage-save';
   try {
+    console.info('[games] upload started', JSON.stringify({
+      requestId,
+      uid: String(req.user.uid),
+      fileSize: req.file.size,
+      format: 'rbxlx'
+    }));
+
     await bucket.file(storagePath).save(req.file.buffer, {
       resumable: false,
       validation: 'crc32c',
       metadata: { contentType: 'application/xml; charset=utf-8', cacheControl: 'private, no-store' }
     });
+
+    failedStage = 'firestore-write';
     await gameRef.set({
       title,
       description: clean(req.body && req.body.description || '', 500),
@@ -680,12 +692,45 @@ app.post('/api/games', requireUser, upload.single('game'), async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     });
+
+    console.info('[games] upload completed', JSON.stringify({ requestId, gameId: id }));
     return res.status(201).json({ ok: true, id, title, ownerName: req.user.name, size: req.file.size });
   } catch (error) {
-    console.error('[games] upload failed:', error.code || error.message);
-    try { await bucket.file(storagePath).delete({ ignoreNotFound: true }); } catch (_) {}
-    try { await gameRef.delete(); } catch (_) {}
-    return res.status(500).json({ error: 'Firebase could not save this game. Please try again.' });
+    const diagnostic = {
+      requestId,
+      stage: failedStage,
+      code: error && error.code ? String(error.code) : 'UNKNOWN',
+      message: error && error.message ? String(error.message).slice(0, 1000) : 'No error message',
+      statusCode: error && (error.statusCode || error.status) ? String(error.statusCode || error.status) : null,
+      details: error && error.details ? String(error.details).slice(0, 500) : null
+    };
+    console.error('[games] upload failed', JSON.stringify(diagnostic));
+
+    try {
+      await bucket.file(storagePath).delete({ ignoreNotFound: true });
+    } catch (cleanupError) {
+      console.warn('[games] storage cleanup failed', JSON.stringify({
+        requestId,
+        code: cleanupError && cleanupError.code ? String(cleanupError.code) : 'UNKNOWN',
+        message: cleanupError && cleanupError.message ? String(cleanupError.message).slice(0, 500) : 'No error message'
+      }));
+    }
+    try {
+      await gameRef.delete();
+    } catch (cleanupError) {
+      console.warn('[games] firestore cleanup failed', JSON.stringify({
+        requestId,
+        code: cleanupError && cleanupError.code ? String(cleanupError.code) : 'UNKNOWN',
+        message: cleanupError && cleanupError.message ? String(cleanupError.message).slice(0, 500) : 'No error message'
+      }));
+    }
+
+    return res.status(500).json({
+      error: `Game upload failed during ${failedStage} (reference ${requestId}).`,
+      requestId,
+      stage: failedStage,
+      code: diagnostic.code
+    });
   }
 });
 
@@ -998,3 +1043,126 @@ server.on('upgrade', async (req, socket, head) => {
     socket.destroy();
     return;
   }
+  if (url.pathname !== '/play' || url.searchParams.get('v') !== '1') {
+    socket.destroy();
+    return;
+  }
+
+  // The shared HttpOnly cookie is automatically sent to the game subdomain.
+  // Never trust avatar or account identity supplied in WebSocket query params.
+  req.gbProfile = null;
+  try {
+    const decoded = await verifySession(req);
+    if (decoded && decoded.uid) {
+      const profile = await profileForUid(decoded.uid);
+      if (profile.isBanned === true) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      req.gbProfile = {
+        uid: String(decoded.uid),
+        username: clean(profile.username || profile.characterName || decoded.name || 'Player', MAX_NAME),
+        avatar: sanitizeAvatar(profile.avatar) || defaultAvatar()
+      };
+    }
+  } catch (error) {
+    console.warn('[relay] account profile unavailable:', error.message);
+  }
+
+  // Validate the selected game before creating or joining its room.
+  try {
+    const gameId = clean(url.searchParams.get('gameId') || '', 100);
+    const placeName = clean(url.searchParams.get('place') || '', MAX_PLACE);
+    if (!gameId || !placeName) {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const builtInName = gameId.startsWith('builtin:') ? gameId.slice(8) : gameId;
+    const isBuiltIn = readBuiltInGameNames().includes(builtInName) &&
+      (gameId.startsWith('builtin:') || gameId === placeName);
+    if (!isBuiltIn) {
+      if (!firebaseReady) {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const gameDoc = await firestore.collection('Games').doc(gameId).get();
+      if (!gameDoc.exists) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const game = gameDoc.data();
+      if ((game.visibility || 'public') === 'private' &&
+          (!req.gbProfile || req.gbProfile.uid !== game.ownerUid)) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+  } catch (error) {
+    console.warn('[relay] game access validation failed:', error.message);
+    socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  wss.handleUpgrade(req, socket, head, ws => {
+    ws.gbProfile = req.gbProfile;
+    wss.emit('connection', ws, url);
+  });
+});
+
+wss.on('connection', (ws, url) => {
+  if (ws._socket && typeof ws._socket.setNoDelay === 'function') {
+    ws._socket.setNoDelay(true);
+  }
+  const mode = url.searchParams.get('mode');
+  if (mode === 'host') {
+    createRoom(ws, url.searchParams);
+  } else if (mode === 'join') {
+    joinRoom(ws, url.searchParams);
+  } else {
+    fail(ws, 'INVALID_MODE', 'Use host or join mode.');
+    return;
+  }
+  ws.on('message', raw => handlePacket(ws, raw));
+  ws.on('close', () => leave(ws));
+  ws.on('error', () => leave(ws));
+});
+
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    if (ws.isAlive === false) {
+      leave(ws);
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 30000);
+heartbeat.unref();
+
+wss.on('connection', ws => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Goodblox server listening on ${PORT}`);
+  console.log(`Serving client from ${WEB_DIR} at /web/`);
+  console.log('Relay: GET /rooms?place=... and WSS /play?v=1&mode=host|join');
+});
+
+function shutdown() {
+  clearInterval(heartbeat);
+  for (const ws of wss.clients) ws.close(1001, 'Server shutting down');
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
