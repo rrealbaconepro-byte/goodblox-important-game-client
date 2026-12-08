@@ -208,6 +208,25 @@ input{cursor:text}
 #startupLoading .startupTrack span{display:block;width:40%;height:100%;background:linear-gradient(90deg,#75b7f4,#d7ecff);animation:startupSweep .9s ease-in-out infinite alternate}
 @keyframes startupSweep{from{transform:translateX(-5%)}to{transform:translateX(155%)}}
 
+
+/* GoodBlox connection/error message: center in the full viewport. */
+#messageBox {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9999 !important;
+  display: none;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  padding: 24px !important;
+  text-align: center !important;
+}
+/* The message code may set display:block inline; keep it a flex overlay. */
+#messageBox[style*="display: block"],
+#messageBox[style*="display:block"] {
+  display: flex !important;
+}
+
 </style>
 </head>
 <script>(function(){try{var q=new URLSearchParams(location.search);if(q.has("game")||q.get("action")==="quickplay")document.documentElement.classList.add("gb-quickplay");}catch(e){}})();</script>
