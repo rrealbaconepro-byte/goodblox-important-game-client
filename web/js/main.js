@@ -38,9 +38,6 @@ const perf=window.__perf={
 };
 
 let renderer, scene, camera, world=null, character=null, controller=null, tools=null, sjobs=null, netgame=null;
-/* Shared by the 60 Hz loop. Do not keep this only inside joinPlace(): step()
- * runs outside that function and must know whether the local client is host or joiner. */
-let activeNetMode=null;
 let tagCanvas=null, tagCtx=null;  /* screen-space overhead tags (FUN_005a59f0) */
 let localMuteUntil=0, localStopTimer=0;
 const MAX_PLACE_BYTES = 32 * 1024 * 1024;
@@ -52,6 +49,12 @@ let mouse={ leftDown:false, rightDown:false, leftPressed:false, x:0, y:0 };
 let cam={ yaw:0, pitch:0.42, distance:14 };
 let input={ moveDir:new THREE.Vector3(), jump:false };
 let firstPerson=false;
+/* Adaptive render resolution: reduce GPU pixel work on slow devices, then
+ * recover quality when frame time stays healthy. Simulation/physics stay 60Hz. */
+let currentPixelRatio=1;
+let qualitySampleFrames=0, qualitySampleMs=0;
+const MAX_PIXEL_RATIO=Math.min(window.devicePixelRatio||1,1.5);
+const MIN_PIXEL_RATIO=0.65;
 
 /* -------------------------------- boot -------------------------------- */
 function webglSupported(){
@@ -135,7 +138,8 @@ function boot(){
       canvas.toBlob(b=>{ if (cb) cb(b); }, type||'image/png', quality);
     } catch(e){ if (cb) cb(null); }
   };
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+  currentPixelRatio=Math.max(MIN_PIXEL_RATIO,MAX_PIXEL_RATIO);
+  renderer.setPixelRatio(currentPixelRatio);
   scene=new THREE.Scene();
   camera=new THREE.PerspectiveCamera(70, 1, 0.4, 6000);
   window.__camera=camera;          // world.rayFromCamera fallback
@@ -238,7 +242,6 @@ async function joinPlace(name, providedText, netOpts){
   }
   const netMode = netOpts && (netOpts.mode === 'host' || netOpts.mode === 'client')
     ? netOpts.mode : null;
-  activeNetMode=netMode;
   const headlessHost = netMode === 'host' && !!(netOpts && netOpts.headless);
   if (netgame) {
     try { netgame.dispose(); } catch (_) { /* already gone */ }
@@ -372,10 +375,6 @@ async function joinPlace(name, providedText, netOpts){
       netgame.start();
     }
 
-    const quickPlayStartedAt = Number(window.__gbQuickPlayStartedAt || 0);
-    const quickPlayRemaining = quickPlayStartedAt ? Math.max(0, 4000 - (Date.now() - quickPlayStartedAt)) : 0;
-    if (quickPlayRemaining) await new Promise(resolve => setTimeout(resolve, quickPlayRemaining));
-    window.__gbQuickPlayStartedAt = 0;
     document.getElementById('loadingBar').style.display='none';
     ui.showInGameHUD();
     if (headlessHost){
@@ -747,6 +746,23 @@ let acc=0;
  * churn at 60 Hz) */
 const _fdir=new THREE.Vector3(), _rdir=new THREE.Vector3();
 const _camTarget=new THREE.Vector3(), _camBack=new THREE.Vector3(), _camFwd=new THREE.Vector3();
+function updateAdaptiveQuality(renderMs){
+  if (!canRender) return;
+  qualitySampleFrames++;
+  qualitySampleMs+=renderMs;
+  if (qualitySampleFrames<120) return;
+  const avg=qualitySampleMs/qualitySampleFrames;
+  let next=currentPixelRatio;
+  if (avg>22 && currentPixelRatio>MIN_PIXEL_RATIO) next=Math.max(MIN_PIXEL_RATIO,currentPixelRatio-0.15);
+  else if (avg<13 && currentPixelRatio<MAX_PIXEL_RATIO) next=Math.min(MAX_PIXEL_RATIO,currentPixelRatio+0.10);
+  qualitySampleFrames=0;
+  qualitySampleMs=0;
+  if (Math.abs(next-currentPixelRatio)>0.001){
+    currentPixelRatio=next;
+    renderer.setPixelRatio(currentPixelRatio);
+    renderer.setSize(window.innerWidth,window.innerHeight,false);
+  }
+}
 function loop(){
   requestAnimationFrame(loop);
   /* Nothing in the 3D world needs updating while the start page (which is
@@ -759,18 +775,11 @@ function loop(){
   const dt=Math.min(0.05, clock.getDelta());
   acc+=dt;
   let n=0;
-  try {
-    while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
-  } catch (err) {
-    console.error('[GoodBlox simulation tick]', err);
-    acc=0; // discard the failed tick; keep the render loop alive for diagnosis/recovery
-  }
+  while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
   const t1=performance.now();
-  if (canRender) {
-    try { render(dt); }
-    catch (err) { console.error('[GoodBlox render]', err); }
-  }
+  if (canRender) render(dt);
   const t2=performance.now();
+  updateAdaptiveQuality(t2-t1);
   perf.frames++;
   perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
   perf.lastStepMs=t1-t0; perf.lastRenderMs=t2-t1;
@@ -792,7 +801,7 @@ function step(dt){
                 .addScaledVector(_rdir.set(cy, 0, -sy), side);
     /* In multiplayer join mode, the host owns Humanoid physics. Do not
      * run a second local solver that can fight the host snapshots. */
-    if (activeNetMode !== 'client') controller.step(dt, input);
+    if (netMode !== 'client') controller.step(dt, input);
     character.step(dt, input);
   }
   t2=performance.now(); perf.charMs+=t2-t; t=t2;
