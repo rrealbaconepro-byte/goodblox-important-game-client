@@ -915,9 +915,9 @@ class WorldBuilder {
   }
 
   applySky(skyInst){
-    // Load the six original Roblox sky faces.  Draw each face as its own
-    // inward-facing plane instead of using BoxGeometry's material groups:
-    // this avoids renderer/version differences in multi-material cube meshes.
+    // Use the six original Roblox sky faces as a real cube background.
+    // Drawing six enormous planes inside the world creates visible seams
+    // and gaps at the cube corners, especially when viewed from below.
     const files=['rt','lf','up','dn','ft','bk'];
     const propNames=['SkyboxRt','SkyboxLf','SkyboxUp','SkyboxDn','SkyboxFt','SkyboxBk'];
     const urls=[];
@@ -931,66 +931,39 @@ class WorldBuilder {
       urls.push(imageContent(src));
     }
 
-    // Keep the cube texture only for reflective part materials.
+    // Keep the cube texture for reflections and use it as the actual sky.
     const cube=new THREE.CubeTexture([]);
     this.skyCube=cube;
+    cube.mapping=THREE.CubeReflectionMapping;
     cube.wrapS=cube.wrapT=THREE.ClampToEdgeWrapping;
     cube.minFilter=THREE.LinearFilter;
     cube.magFilter=THREE.LinearFilter;
     cube.generateMipmaps=false;
 
-    // Face rotations preserve the orientation correction already used by
-    // the shipped 2007 sky assets.
+    // Preserve the existing face orientation correction for the 2007 assets.
     const faceRot=[2,2,1,3,2,2];
-    const radius=3900;
-    const faceSize=radius*2;
-    const skyGroup=new THREE.Group();
-    skyGroup.name='GoodBloxSixFaceSky';
-    skyGroup.frustumCulled=false;
-    const faceDefs=[
-      {pos:[ radius,0,0], rot:[0, Math.PI/2,0]},   // +X right
-      {pos:[-radius,0,0], rot:[0,-Math.PI/2,0]},   // -X left
-      {pos:[0, radius,0], rot:[-Math.PI/2,0,0]},  // +Y up
-      {pos:[0,-radius,0], rot:[ Math.PI/2,0,0]},  // -Y down
-      {pos:[0,0, radius], rot:[0,0,0]},           // +Z front
-      {pos:[0,0,-radius], rot:[0,Math.PI,0]}     // -Z back
-    ];
-    const loader=new THREE.ImageLoader();
     let loadedFaces=0;
+    const loader=new THREE.ImageLoader();
     urls.forEach((url,i)=>{
-      const def=faceDefs[i];
-      const mat=new THREE.MeshBasicMaterial({
-        color:0xffffff, side:THREE.DoubleSide,
-        depthTest:false, depthWrite:false, fog:false
-      });
-      const face=new THREE.Mesh(new THREE.PlaneGeometry(faceSize,faceSize),mat);
-      face.position.set(def.pos[0],def.pos[1],def.pos[2]);
-      face.rotation.set(def.rot[0],def.rot[1],def.rot[2]);
-      face.frustumCulled=false;
-      face.renderOrder=-10000+i;
-      face.name='GoodBloxSkyFace_'+files[i];
-      skyGroup.add(face);
-
       loader.load(url,img=>{
         const canvas=skyFaceCanvas(img,faceRot[i]);
         cube.images[i]=canvas;
-        const tex=new THREE.CanvasTexture(canvas);
-        tex.flipY=false;
-        tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;
-        tex.minFilter=THREE.LinearFilter;
-        tex.magFilter=THREE.LinearFilter;
-        tex.generateMipmaps=false;
-        tex.needsUpdate=true;
-        mat.map=tex;
-        mat.needsUpdate=true;
         loadedFaces++;
-        if (loadedFaces===6) cube.needsUpdate=true;
+        if (loadedFaces===6){
+          cube.needsUpdate=true;
+          this.scene.background=cube;
+        }
       },undefined,()=>{
         console.warn('[GoodBlox sky] Could not load sky face:',files[i],url);
       });
     });
-    this.skyMesh=skyGroup;
-    this.scene.add(skyGroup);
+
+    // The cube background follows the camera automatically, so no sky
+    // geometry is added to the world and no cube edges can enter the view.
+    if (this.skyMesh){
+      this.scene.remove(this.skyMesh);
+      this.skyMesh=null;
+    }
     this._buildCelestial();
     if (this.lighting) this.setCelestialTime(this.lighting.hrs!=null?this.lighting.hrs:14);
     return cube;
