@@ -461,11 +461,30 @@ class WorldBuilder {
   /* batch eligibility  blocks only, in IMMOBILE assemblies (anchored
    * themselves or welded to an anchored member  see dynamics.isImmobile);
    * decals/meshes/transparency stay solo */
-  /* Static mesh merging is disabled: a single merged bounding sphere can
-   * cause an entire world to vanish when the camera turns away. Keep each
-   * part as its own scene object so looking away never removes world content. */
   _batchable(look){
-    return false;
+    if (!look||look.destroyed||!look.obj) return false;
+    if (look.controllerFlag) return false;   // flag is a live child
+    if (look.shape!==1) return false;
+    /* Cullable=false means the client must keep submitting this part even
+     * when its bounds leave the frustum.  A merged batch has one frustum
+     * test for many parts, so keep such parts solo. */
+    if (look.part&&look.part.props.Cullable===false) return false;
+    /* the merged batch has one Lambert/vertex-colour material, so a
+     * reflective part must keep its own Phong material */
+    if (look.part&&(look.part.props.Reflectance||0)>0.001) return false;
+    if (look.scriptMover) return false;
+    const rv=look.rotVelocity;
+    if (rv&&(rv.x||rv.y||rv.z)) return false;
+    if (window.RBLXdyn&&window.RBLXdyn._ready){
+      if (!window.RBLXdyn.isImmobile(look)) return false;
+    } else if (!look.anchored) return false;   /* pre-dynamics: anchored only */
+    if (look.part&&look.part.children.some(c=>c.cls==='SpecialMesh'||c.cls==='Decal'||c.cls==='Texture')) return false;
+    /* hinge/motor faces carry child peg meshes  the merge only copies the
+     * box itself, so these stay solo like decal/mesh parts */
+    if (look.surf && look.surf.some(t=>t>=6 && t<=8)) return false;
+    const tr=look.part&&look.part.props.Transparency||0;
+    if (tr>0.001) return false;
+    return true;
   }
   markStaticDirty(){
     this._batchDirty=true;
@@ -1455,7 +1474,7 @@ class WorldBuilder {
      * Three's equivalents are per-object flags, so a scripted write can
      * toggle them without rebuilding geometry. */
     obj.castShadow = part.props.CastsShadows!==false;
-    obj.frustumCulled = false; // Keep world parts present regardless of camera direction.
+    obj.frustumCulled = part.props.Cullable!==false;
     /* decal overlays sit on the finished face (block/special-mesh parts
      * have flat faces; balls/cylinders have no face to lay a plane on) */
     if (part.children && (shape===1 || sm))
