@@ -106,9 +106,11 @@ function boot(){
        * preserveDrawingBuffer lets callers extract pixels. */
       const opts={ canvas, antialias:true, preserveDrawingBuffer:true,
                    powerPreference:'high-performance' };
-      renderer=window.RBLXg3d
-        ? new window.RBLXg3d.Renderer(opts)
-        : new THREE.WebGLRenderer(opts);
+      /* Use Three.js's supported WebGL renderer for the scene graph.
+       * The custom G3D renderer remains available as a state-layer module,
+       * but its scene traversal/draw path was leaving loaded Workspace parts
+       * invisible on the affected build. */
+      renderer=new THREE.WebGLRenderer(opts);
     } catch(e){ gpuErr=e; renderer=null; }
   } else {
     gpuErr=new Error('WebGL is not available: the browser did not create a WebGL context.');
