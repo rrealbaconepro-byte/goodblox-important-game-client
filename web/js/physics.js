@@ -25,7 +25,9 @@ class Humanoid {
     this.jumping=false;
     this.jumpTime=0;           // Jumping state safety window (decomp ~0.5 s)
     this._impactClock=0;
+    this._peakDownSpeed=0;
     this._dynamicHitCooldown=new WeakMap();
+    this._dynamicBottomHistory=new WeakMap();
     /* Climbing (ladders/trusses)  a real state, not the 2007 quirk.
      * The mined rate is 0.7 × WalkSpeed: FUN_005e9b90 sets
      * vy = sqrt(vx²+vy²+vz²)·0.7 (:477260-477268); 0.7f lives at VA
@@ -283,6 +285,7 @@ class Humanoid {
       if (!this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
         window.RBLXenv.fireHumanoidEvent('Jumping', [true]);
       if (this.onGround){
+        this._peakDownSpeed=0;
         this.jumping=true;
         this.jumpTime=0;
         this.onGround=false;
@@ -304,6 +307,9 @@ class Humanoid {
       /* hard safety: never keep the jump force alive indefinitely */
       if (this.jumpTime>=0.5) this.jumping=false;
     }
+    /* Preserve the fastest downward speed even when the nearby-ground probe
+     * sees a floor slightly before the feet actually reach it. */
+    if (v.y<0) this._peakDownSpeed=Math.max(this._peakDownSpeed,-v.y);
 
     /* 2007 humanoid: the rig turns to face the direction it walks. The
      * rig/decal front is local -Z (Face=5 decal planes sit at -Z), so the
@@ -341,22 +347,25 @@ class Humanoid {
        * servo's vy every tick and the fight strobed the camera */
       this.onGround=false;
     } else {
-      const impactSpeed=Math.max(0, -v.y);
+      const impactSpeed=Math.max(0, -v.y, this._peakDownSpeed);
       const landed=this._vertical(v.y, prevFeet, input);
       if (v.y<=0 && landed){
         const wasAir=!this.onGround;
-        /* A light, short rebound gives the classic 2007-style landing feel.
-         * It only applies to a real airborne landing, never while standing
-         * still or stepping onto a low ledge. */
-        const bounce=wasAir && impactSpeed>12
-          ? Math.min(5.5, Math.max(1.2, impactSpeed*0.045)) : 0;
+        const hadRealFall=impactSpeed>10;
+        /* Small classic-style rebound. Use the peak fall speed rather than
+         * the final frame's vy: the ground probe can see a nearby floor one
+         * frame before the feet actually touch it. Standing gravity alone
+         * stays below the threshold and never causes repeated bouncing. */
+        const bounce=impactSpeed>10
+          ? Math.min(9, Math.max(3.5, impactSpeed*0.12)) : 0;
         v.y=bounce;
+        this._peakDownSpeed=0;
         this.jumping=false;
-        if (wasAir && c.onLanded) c.onLanded();
+        if ((wasAir||hadRealFall) && c.onLanded) c.onLanded();
         this.onGround=bounce<0.05;
         /* close the boolean jump state: humanoidSound pauses the jump
          * sound and a JetPack turns off when the character lands */
-        if (wasAir && !this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
+        if ((wasAir||hadRealFall) && !this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
           window.RBLXenv.fireHumanoidEvent('Jumping', [false]);
       } else {
         const gp=this._groundProbe();
@@ -647,9 +656,68 @@ class Humanoid {
    * bodies' steps (the character had no horizontal velocity, so _sweep
    * skipped the axis).  Resolve that overlap from the body's side and carry
    * the pusher's velocity, like the classic humanoid mass response. */
+  _detectDynamicHeadImpact(){
+    const D=window.RBLXdyn;
+    if (!D||!D.asmMap) return;
+    const k=this.yawBox();
+    const head=k.yHi;
+    const p=this.c.group.position;
+    for (const o of this._near(k,3,8)){
+      if (o.destroyed||!o.aabb||o.__charIgnore) continue;
+      const a=D.asmMap.get(o);
+      if (!a||a.static||a.hinge||a.charAttach) continue;
+      const bottom=o.aabb.min.y;
+      const top=o.aabb.max.y;
+      const previousBottom=this._dynamicBottomHistory.get(o);
+      this._dynamicBottomHistory.set(o,bottom);
+      const av=a.vel||{x:0,y:0,z:0};
+      if ((av.y||0)>=-2.5) continue;
+      /* Horizontal overlap is checked independently of vertical overlap so
+       * a block can be detected as it crosses the head plane. */
+      if (!this._sat2(k,this._partBox(o))) continue;
+      const crossed=previousBottom!=null && previousBottom>head+0.02 &&
+        bottom<=head+0.02;
+      const penetrating=bottom<=head+0.18 && top>=head-0.8;
+      if (!crossed&&!penetrating) continue;
+      const last=this._dynamicHitCooldown.get(a);
+      if (last!=null && this._impactClock-last<0.35) continue;
+      this._dynamicHitCooldown.set(a,this._impactClock);
+
+      /* Transfer relative downward speed into a clear upward launch. */
+      const relativeImpact=Math.max(0,-av.y+Math.min(0,this.velocity.y));
+      const launch=Math.min(85,Math.max(24,relativeImpact*1.05));
+      const v=this.velocity;
+      v.y=Math.max(v.y,launch);
+
+      /* Knock the character away from the block's centre. If the hit is
+       * perfectly centred, use the block's horizontal travel, then the
+       * character's facing direction as a stable fallback. */
+      let dx=p.x-(o.aabb.min.x+o.aabb.max.x)*0.5;
+      let dz=p.z-(o.aabb.min.z+o.aabb.max.z)*0.5;
+      let n=Math.hypot(dx,dz);
+      if (n<0.08){ dx=av.x||0; dz=av.z||0; n=Math.hypot(dx,dz); }
+      if (n<0.08){
+        const B=this._basis(this.c.group.rotation.y||0);
+        dx=B.fx; dz=B.fz; n=1;
+      }
+      dx/=n; dz/=n;
+      const sideKick=Math.min(18,Math.max(7,relativeImpact*0.16));
+      v.x+=dx*sideKick+Math.max(-10,Math.min(10,(av.x||0)*0.22));
+      v.z+=dz*sideKick+Math.max(-10,Math.min(10,(av.z||0)*0.22));
+      this._peakDownSpeed=0;
+      this.onGround=false;
+      this.jumping=false;
+      this.groundLook=null;
+      this.c.onGround=false;
+      this.c.groundLook=null;
+      return; // one strong impact per physics step
+    }
+  }
+
   _pushOutDynamic(){
     const D=window.RBLXdyn;
     if (!D||!D.asmMap) return;
+    this._detectDynamicHeadImpact();
     const p=this.c.group.position;
     for (let pass=0; pass<2; pass++){
       const k=this.yawBox();
@@ -673,26 +741,7 @@ class Humanoid {
       if (best.r.ux*best.av.x>0) v.x=best.av.x;
       if (best.r.uz*best.av.z>0) v.z=best.av.z;
 
-      /* A fast falling assembly striking the top of the humanoid transfers
-       * part of its impact into an upward fling.  The short per-assembly
-       * cooldown prevents one overlap from applying the hit every frame. */
-      const top=this.yawBox().yHi;
-      const falling=(best.av.y||0)<-3;
-      const hitsHead=falling && best.aabbMinY<top+0.18 &&
-        best.aabbMaxY>top-0.8;
-      if (hitsHead){
-        const last=this._dynamicHitCooldown.get(best.a)||-Infinity;
-        if (this._impactClock-last>0.28){
-          this._dynamicHitCooldown.set(best.a,this._impactClock);
-          const impact=Math.min(90,Math.abs(best.av.y));
-          v.y=Math.max(v.y,Math.min(72,Math.max(18,impact*0.62)));
-          v.x+=Math.max(-24,Math.min(24,(best.av.x||0)*0.45));
-          v.z+=Math.max(-24,Math.min(24,(best.av.z||0)*0.45));
-          this.onGround=false;
-          this.jumping=false;
-          this.c.onGround=false;
-        }
-      }
+
     }
   }
 
