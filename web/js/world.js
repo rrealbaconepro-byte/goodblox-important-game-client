@@ -512,16 +512,8 @@ class WorldBuilder {
      * is baked into the vertex UVs and their brick colour becomes the
      * material colour, so sizes/colours merge into one mesh per tile
      * instead of one material array per distinct part size. */
-    /* Spatially partition merged static geometry. One map-wide merged mesh
-     * has a huge bounding sphere and cannot be effectively frustum-culled. */
-    const STATIC_CELL_SIZE=128;
-    const plainBuckets=new Map();
-    const texBuckets=new Map();    // cell|baseTexture|colour -> geometry bucket
-    const getPlainBucket=key=>{
-      let B=plainBuckets.get(key);
-      if (!B){ B={pos:[],nor:[],col:[],idx:[],vo:0}; plainBuckets.set(key,B); }
-      return B;
-    };
+    const plain={pos:[],nor:[],col:[],idx:[],vo:0};
+    const texBuckets=new Map();    // baseTexture|colour -> {pos,nor,uv,idx,vo,mat}
     this._batchTexMats=this._batchTexMats||new Map();
     for (const look of this.partLook.values()){
       const wasBatched=!!look.__batched;
@@ -543,10 +535,6 @@ class WorldBuilder {
       /* parts carry pure rotations (orthonormal rows): transform inline
        * p' = R·p + P, n' = R·n  no per-vertex Matrix/Vector3 calls */
       const R=look.cf.rot, P=look.cf.pos;
-      const cellKey=Math.floor(P.x/STATIC_CELL_SIZE)+','+
-                    Math.floor(P.y/STATIC_CELL_SIZE)+','+
-                    Math.floor(P.z/STATIC_CELL_SIZE);
-      const plain=getPlainBucket(cellKey);
       const g=this._geoBlock(look.size);
       const pv=g.attributes.position.array, nv=g.attributes.normal.array, ix=g.index.array;
       const uv=g.attributes.uv&&g.attributes.uv.array;
@@ -590,17 +578,16 @@ class WorldBuilder {
           if (!m){ continue; }
           const baseTex=surfaceBaseTexture(m.map);
           if (!baseTex){ addPlainGroup(grp,m); continue; }
-          const materialKey=baseTex.uuid+'|'+(m.color?m.color.getHex():0xffffff);
-          const key=cellKey+'|'+materialKey;
+          const key=baseTex.uuid+'|'+(m.color?m.color.getHex():0xffffff);
           let B=texBuckets.get(key);
           if (!B){
-            let bm=this._batchTexMats.get(materialKey);
+            let bm=this._batchTexMats.get(key);
             if (!bm){
               bm=new THREE.MeshLambertMaterial({
                 map:baseTex, color:m.color?m.color.clone():new THREE.Color(1,1,1),
                 side:THREE.DoubleSide
               });
-              this._batchTexMats.set(materialKey,bm);
+              this._batchTexMats.set(key,bm);
             }
             B={pos:[],nor:[],uv:[],idx:[],vo:0,mat:bm};
             texBuckets.set(key,B);
@@ -629,8 +616,7 @@ class WorldBuilder {
        * would otherwise walk thousands of hidden part meshes every frame. */
       if (look.obj.parent===this.scene) this.scene.remove(look.obj);
     }
-    for (const plain of plainBuckets.values()){
-      if (!plain.vo) continue;
+    if (plain.vo){
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(plain.pos),3));
       geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(plain.nor),3));
@@ -651,7 +637,6 @@ class WorldBuilder {
       geo.setIndex(new THREE.BufferAttribute(new Uint32Array(B.idx),1));
       geo.computeBoundingSphere();
       const mesh=new THREE.Mesh(geo, B.mat);
-      mesh.frustumCulled=true;
       this.scene.add(mesh);
       out.push(mesh);
     }
