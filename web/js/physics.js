@@ -35,6 +35,9 @@ class Humanoid {
     this.climbVol=null;
     this.climbN={x:0,z:0};
     this.climbSpeed=this.walkSpeed*0.7;
+    /* Arcade-style contact response: moving assemblies can transfer a
+     * bounded fling impulse to the kinematic humanoid. */
+    this._dynamicImpactTimes=new WeakMap();
   }
   /* velocity is owned by the character (scripts read/write it
    * the pads' Torso.Velocity=(0,200,0) port writes straight to it) */
@@ -338,19 +341,26 @@ class Humanoid {
        * servo's vy every tick and the fight strobed the camera */
       this.onGround=false;
     } else {
+      const impactSpeed=Math.max(0, -v.y);
       const landed=this._vertical(v.y, prevFeet, input);
       if (v.y<=0 && landed){
         const wasAir=!this.onGround;
-        v.y=0;
+        /* A small spring response on a real air-to-ground landing gives the
+         * old client a soft settle. Standing still never bounces. */
+        const bounce=wasAir && impactSpeed>7.5
+          ? Math.min(9.5, 3.2+(impactSpeed-7.5)*0.12) : 0;
+        v.y=bounce;
         this.jumping=false;
         if (wasAir && c.onLanded) c.onLanded();
-        this.onGround=true;
+        this.onGround=bounce<0.1;
+        if (bounce>=0.1) this.groundLook=null;
         /* close the boolean jump state: humanoidSound pauses the jump
-         * sound and a JetPack turns off when the character lands */
+         * sound and a JetPack turns off when the humanoid lands */
         if (wasAir && !this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
           window.RBLXenv.fireHumanoidEvent('Jumping', [false]);
       } else {
-        const gp=this._groundProbe();
+        /* The support probe must not cancel an upward jump or bounce. */
+        const gp=v.y>0.5 ? false : this._groundProbe();
         this.groundLook = gp||null;         // collider record (friction/elasticity/velocity)
         this.onGround = gp;
       }
@@ -634,10 +644,64 @@ class Humanoid {
     }
   }
 
+  /* Transfer a bounded impulse when a moving assembly strikes the
+   * humanoid. A descending block overlapping the head band gets the
+   * stronger fling; a fast side impact gets horizontal knockback. */
+  _applyDynamicImpact(assembly, av, o){
+    if (this.remote || !assembly || !av || !o || !o.aabb) return false;
+    const now=performance.now();
+    const last=this._dynamicImpactTimes.get(assembly)||0;
+    if (now-last<550) return false;
+
+    const p=this.c.group.position, a=o.aabb;
+    const vy=av.y||0, vx=av.x||0, vz=av.z||0;
+    const headLow=p.y+1.05, headHigh=p.y+2.15;
+    const hitsHead=a.min.y<=headHigh+0.25 && a.max.y>=headLow;
+    const fallingHeadHit=vy < -3.0 && hitsHead;
+    const bodyOverlap=a.max.y>p.y-2.7 && a.min.y<p.y+2.1;
+    const sideSpeed=Math.hypot(vx,vz);
+    const fastSideHit=bodyOverlap && sideSpeed>9.0;
+    if (!fallingHeadHit && !fastSideHit) return false;
+
+    this._dynamicImpactTimes.set(assembly, now);
+    const v=this.velocity;
+    const centerX=(a.min.x+a.max.x)*0.5;
+    const centerZ=(a.min.z+a.max.z)*0.5;
+    let dx=p.x-centerX, dz=p.z-centerZ;
+    let len=Math.hypot(dx,dz);
+    if (len<0.2){
+      /* A perfectly centred falling block still needs a stable sideways
+       * direction, so use the character's current facing as a fallback. */
+      const yaw=this.c.group.rotation.y||0;
+      dx=Math.sin(yaw); dz=Math.cos(yaw); len=1;
+    }
+    dx/=len; dz/=len;
+
+    if (fallingHeadHit){
+      const speed=Math.min(80, -vy);
+      const sideImpulse=Math.min(18, 6.0+speed*0.18);
+      const liftImpulse=Math.min(30, 9.0+speed*0.30);
+      v.x=v.x*0.25+dx*sideImpulse+vx*0.12;
+      v.z=v.z*0.25+dz*sideImpulse+vz*0.12;
+      v.y=Math.max(v.y, liftImpulse);
+    } else {
+      const sideImpulse=Math.min(18, 4.0+sideSpeed*0.42);
+      v.x=v.x*0.3+dx*sideImpulse+vx*0.18;
+      v.z=v.z*0.3+dz*sideImpulse+vz*0.18;
+      v.y=Math.max(v.y, Math.min(12, 2.5+sideSpeed*0.12));
+    }
+
+    /* Clear support immediately so grounded movement cannot erase impact. */
+    this.onGround=false;
+    this.groundLook=null;
+    this.c.onGround=false;
+    this.c.groundLook=null;
+    this.jumping=false;
+    return true;
+  }
+
   /* A moved dynamic assembly can enter the stationary body between those
-   * bodies' steps (the character had no horizontal velocity, so _sweep
-   * skipped the axis).  Resolve that overlap from the body's side and carry
-   * the pusher's velocity, like the classic humanoid mass response. */
+   * bodies' steps. Resolve the overlap and transfer its momentum. */
   _pushOutDynamic(){
     const D=window.RBLXdyn;
     if (!D||!D.asmMap) return;
@@ -654,15 +718,16 @@ class Humanoid {
         if (o.aabb.max.y<=k.yLo+0.05 || o.aabb.min.y>=k.yHi-0.05) continue;
         const r=this._satPen(k, this._partBox(o));
         if (!r||r.pen<=0.001) continue;
-        if (!best||r.pen>best.pen) best={ r, a, av };
+        if (!best||r.pen>best.pen) best={ r, a, av, o };
       }
       if (!best) break;
       const pen=Math.min(best.r.pen, 2.0);
       p.x+=best.r.ux*pen;
       p.z+=best.r.uz*pen;
       const v=this.velocity;
-      if (best.r.ux*best.av.x>0) v.x=best.av.x;
-      if (best.r.uz*best.av.z>0) v.z=best.av.z;
+      if (best.r.ux*(best.av.x||0)>0) v.x=best.av.x;
+      if (best.r.uz*(best.av.z||0)>0) v.z=best.av.z;
+      this._applyDynamicImpact(best.a, best.av, best.o);
     }
   }
 
