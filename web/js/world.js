@@ -915,10 +915,8 @@ class WorldBuilder {
   }
 
   applySky(skyInst){
-    // face order for CubeTexture: [+x, -x, +y, -y, +z, -z]
-    // Roblox naming: Rt=+x, Lf=-x, Up=+y, Dn=-y, Ft=+z, Bk=-z.
-    // URLs resolve through the embedded data URLs first  file://
-    // fetch/image uploads are CORS-tainted for WebGL; data URLs are not.
+    // CubeTexture face order and BoxGeometry material order are both:
+    // [+x, -x, +y, -y, +z, -z].
     const files=['rt','lf','up','dn','ft','bk'];
     const propNames=['SkyboxRt','SkyboxLf','SkyboxUp','SkyboxDn','SkyboxFt','SkyboxBk'];
     const urls=[];
@@ -931,38 +929,58 @@ class WorldBuilder {
       if (!src) src='content/sky/null_plainsky512_'+files[i]+'.jpg';
       urls.push(imageContent(src));
     }
-    /* G3D's cube-face convention is not three's.  Rotating each authored
-     * face to the GL cube orientation removes the visible face outlines
-     * (verified by edge-color continuity across all adjacent faces, both
-     * on the shipped plainsky and on Crossroads' embedded sky).  The
-     * mapping is [Rt,Lf,Up,Dn,Ft,Bk] -> quarter turns CCW. */
-    const faceRot=[2,2,1,3,2,2];
+
+    // Keep a CubeTexture for reflective brick/material envMaps.
+    // The visible sky itself is six explicitly textured inward-facing
+    // faces. A CubeTexture used as MeshBasicMaterial.envMap is reflection
+    // mapping, not a skybox, and stretches the clouds across the view.
     const cube=new THREE.CubeTexture([]);
-    this.skyCube=cube;                  /* reflection map (build 63) */
+    this.skyCube=cube;
     cube.wrapS=cube.wrapT=THREE.ClampToEdgeWrapping;
     cube.minFilter=THREE.LinearFilter;
     cube.magFilter=THREE.LinearFilter;
     cube.generateMipmaps=false;
+
+    const faceRot=[2,2,1,3,2,2];
+    const skyMaterials=files.map(()=>new THREE.MeshBasicMaterial({
+      color:0xffffff, side:THREE.BackSide, depthWrite:false, depthTest:false
+    }));
+    const skyGeometry=new THREE.BoxGeometry(1,1,1);
+    const skyMesh=new THREE.Mesh(skyGeometry,skyMaterials);
+    skyMesh.scale.setScalar(4000);
+    skyMesh.frustumCulled=false;
+    skyMesh.renderOrder=-10000;
+    skyMesh.name='GoodBloxTexturedSkybox';
+    this.skyMesh=skyMesh;
+    this.scene.add(skyMesh);
+
     const loader=new THREE.ImageLoader();
     let pending=6;
-    const faceDone=()=>{ if (--pending===0) cube.needsUpdate=true; };
+    const finish=()=>{
+      pending--;
+      if (pending===0) cube.needsUpdate=true;
+    };
     urls.forEach((url,i)=>{
-      loader.load(url, img=>{
-        cube.images[i]=skyFaceCanvas(img,faceRot[i]);
-        faceDone();
-      }, undefined, faceDone);
+      loader.load(url,img=>{
+        const canvas=skyFaceCanvas(img,faceRot[i]);
+        cube.images[i]=canvas;
+        const tex=new THREE.CanvasTexture(canvas);
+        // skyFaceCanvas already applies the vertical GL-face correction.
+        tex.flipY=false;
+        tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;
+        tex.minFilter=THREE.LinearFilter;
+        tex.magFilter=THREE.LinearFilter;
+        tex.generateMipmaps=false;
+        tex.needsUpdate=true;
+        skyMaterials[i].map=tex;
+        skyMaterials[i].needsUpdate=true;
+        finish();
+      },undefined,()=>{
+        // Keep the matching face as the scene clear colour if an asset
+        // fails to load; never leave a partially initialized GL cube.
+        finish();
+      });
     });
-    cube.needsUpdate=true;
-    const mat=new THREE.MeshBasicMaterial({ envMap: cube, side: THREE.BackSide, depthWrite:false });
-    this.skyMesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1), mat);
-    this.skyMesh.scale.setScalar(4000);
-    /* The seamless face mapping above is yawed +90 degrees relative to
-     * the client's sky heading; yaw the cube back so the clouds/horizon
-     * sit where they did before the seam fix. */
-    this.skyMesh.rotation.y=-Math.PI/2;
-    this.skyMesh.frustumCulled=false;
-    this.skyMesh.renderOrder=-10;
-    this.scene.add(this.skyMesh);
     this._buildCelestial();
     if (this.lighting) this.setCelestialTime(this.lighting.hrs!=null?this.lighting.hrs:14);
     return cube;
