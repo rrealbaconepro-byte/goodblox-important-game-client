@@ -114,8 +114,8 @@ canvas.viewport{display:block;width:100%;height:100%}
 .avatarShelfItem[aria-pressed="true"]{border:2px solid #316ac5;padding:2px;background:#cfe2fa}
 .avatarShelfNone{font-family:inherit;font-size:10px;color:#425d75}
 #menubar{display:none;position:fixed;top:0;left:0;z-index:42;height:24px;color:#333;font:11px Tahoma,'MS Sans Serif','Segoe UI',sans-serif;background:#d4d0c8;border:0;border-bottom:1px solid #9a9a9a;align-items:center;gap:0;cursor:default}
-#menubar span{display:flex;align-items:center;justify-content:flex-start;width:100px;height:100%;box-sizing:border-box;padding:0 10px;border-radius:0;white-space:nowrap}
-#menubar span:hover{background:#c8c8c8}
+#menubar span,#menubar a{display:flex;align-items:center;justify-content:flex-start;width:100px;height:100%;box-sizing:border-box;padding:0 10px;border-radius:0;white-space:nowrap;color:#333;text-decoration:none}
+#menubar span:hover,#menubar a:hover{background:#c8c8c8}
 #playerList{display:none;position:fixed;top:10px;right:10px;width:178px;z-index:43;background:rgba(120,120,120,0.6);padding:4px 6px 6px}
 #playerList b{display:block;font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45);margin-bottom:2px}
 #playerList .plrow{font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45)}
@@ -256,7 +256,7 @@ input{cursor:text}
 </div>
 <canvas id="tagLayer" aria-hidden="true"></canvas>
 <div id="menubar">
-  <span id="menuToolbox">Toolbox</span><span id="menuEdit">Edit Mode</span><span id="menuHelp">Help...</span><span id="menuFullscreen">Fullscreen</span><span id="menuExit">Exit</span>
+  <span id="menuToolbox">Toolbox</span><span id="menuEdit">Edit Mode</span><span id="menuHelp">Help...</span><span id="menuFullscreen">Fullscreen</span><a id="menuExit" href="https://goodblox.xyz.ci/Games.html">Exit</a>
 </div>
 <div id="playerList"><b>Player List</b><div class="plrow">Player1</div></div>
 <div id="healthHud" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100">
@@ -435,7 +435,7 @@ input{cursor:text}
   function redirectNow() {
     if (redirecting) return;
     redirecting = true;
-    window.location.replace(REDIRECT_URL);
+    window.location.assign(REDIRECT_URL);
   }
 
   function stopCountdown() {
