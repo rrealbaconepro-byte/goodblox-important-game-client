@@ -1362,7 +1362,7 @@ class WorldBuilder {
      * Three's equivalents are per-object flags, so a scripted write can
      * toggle them without rebuilding geometry. */
     obj.castShadow = part.props.CastsShadows!==false;
-    obj.frustumCulled = part.props.Cullable!==false;
+    obj.frustumCulled = false; // Do not hide/remove parts based on camera frustum.
     /* decal overlays sit on the finished face (block/special-mesh parts
      * have flat faces; balls/cylinders have no face to lay a plane on) */
     if (part.children && (shape===1 || sm))
