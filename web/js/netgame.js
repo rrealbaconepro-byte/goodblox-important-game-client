@@ -383,15 +383,7 @@
       this.selfName = this.nameOf(this.selfId);
       this.applySelfName();
       this.updatePlayersUI();
-      // When a second or third player joins, wait until the host has finished
-      // creating their server-side avatar, then send a fresh authoritative
-      // snapshot immediately instead of making the new client wait for the
-      // next normal snapshot tick.
-      this.syncRoster(this.players).then(() => {
-        if (this.active && this.mode === 'host') this.sendSnapshot();
-      }).catch(err => {
-        console.warn('[netgame] roster sync failed:', err && err.message || err);
-      });
+      this.syncRoster(this.players).catch(() => {});
     }
 
     onHostChanged(hostId, list) {
@@ -562,7 +554,6 @@
      * owns a Humanoid per remote so it can simulate their input. */
     async syncRoster(players) {
       var seen = new Set();
-      var pendingLoads = [];
       for (var i = 0; i < players.length; i++) {
         var p = players[i];
         if (!p || typeof p.id !== 'string') continue;
@@ -607,9 +598,9 @@
           };
           this.remotes.set(p.id, rec);
           rec.avatar = this.profiles.get(p.id) || null;
-          pendingLoads.push(this.loadRemote(rec).catch(err => {
+          this.loadRemote(rec).catch(err => {
             console.warn('[netgame] remote avatar failed: ' + (err && err.message));
-          }));
+          });
         } else if (p.name && p.name !== rec.name) {
           rec.name = p.name;
           if (rec.character) {
@@ -625,9 +616,6 @@
       for (var id of Array.from(this.remotes.keys())) {
         if (!seen.has(id)) this.removeRemote(id);
       }
-      // A room roster can contain several joiners at once. Finish their
-      // character creation before the caller sends the immediate snapshot.
-      if (pendingLoads.length) await Promise.all(pendingLoads);
     }
 
     async loadRemote(rec) {
@@ -1318,14 +1306,15 @@
     onClose(reason) {
       if (!this.active) return;
       this.active = false;
-      if (this.ui && this.ui.notify) {
-        this.ui.notify(reason === 'hostLeft'
-          ? 'Host left the room. Returning to the menu.'
-          : 'Disconnected from the room. Returning to the menu.');
+      if (typeof window.__scheduleDisconnectRedirect === 'function') {
+        window.__scheduleDisconnectRedirect(reason);
+      } else {
+        /* Fallback for an isolated test harness without main.js. */
+        setTimeout(function () {
+          try { location.replace('https://goodblox.xyz.ci/Games.html'); }
+          catch (_) { /* no location in tests */ }
+        }, 30000);
       }
-      setTimeout(function () {
-        try { location.reload(); } catch (_) { /* no location in tests */ }
-      }, 1800);
     }
 
     dispose() {
