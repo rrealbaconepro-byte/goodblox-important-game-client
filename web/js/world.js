@@ -915,8 +915,9 @@ class WorldBuilder {
   }
 
   applySky(skyInst){
-    // CubeTexture face order and BoxGeometry material order are both:
-    // [+x, -x, +y, -y, +z, -z].
+    // Load the six original Roblox sky faces.  Draw each face as its own
+    // inward-facing plane instead of using BoxGeometry's material groups:
+    // this avoids renderer/version differences in multi-material cube meshes.
     const files=['rt','lf','up','dn','ft','bk'];
     const propNames=['SkyboxRt','SkyboxLf','SkyboxUp','SkyboxDn','SkyboxFt','SkyboxBk'];
     const urls=[];
@@ -930,10 +931,7 @@ class WorldBuilder {
       urls.push(imageContent(src));
     }
 
-    // Keep a CubeTexture for reflective brick/material envMaps.
-    // The visible sky itself is six explicitly textured inward-facing
-    // faces. A CubeTexture used as MeshBasicMaterial.envMap is reflection
-    // mapping, not a skybox, and stretches the clouds across the view.
+    // Keep the cube texture only for reflective part materials.
     const cube=new THREE.CubeTexture([]);
     this.skyCube=cube;
     cube.wrapS=cube.wrapT=THREE.ClampToEdgeWrapping;
@@ -941,46 +939,58 @@ class WorldBuilder {
     cube.magFilter=THREE.LinearFilter;
     cube.generateMipmaps=false;
 
+    // Face rotations preserve the orientation correction already used by
+    // the shipped 2007 sky assets.
     const faceRot=[2,2,1,3,2,2];
-    const skyMaterials=files.map(()=>new THREE.MeshBasicMaterial({
-      color:0xffffff, side:THREE.BackSide, depthWrite:false, depthTest:false
-    }));
-    const skyGeometry=new THREE.BoxGeometry(1,1,1);
-    const skyMesh=new THREE.Mesh(skyGeometry,skyMaterials);
-    skyMesh.scale.setScalar(4000);
-    skyMesh.frustumCulled=false;
-    skyMesh.renderOrder=-10000;
-    skyMesh.name='GoodBloxTexturedSkybox';
-    this.skyMesh=skyMesh;
-    this.scene.add(skyMesh);
-
+    const radius=3900;
+    const faceSize=radius*2;
+    const skyGroup=new THREE.Group();
+    skyGroup.name='GoodBloxSixFaceSky';
+    skyGroup.frustumCulled=false;
+    const faceDefs=[
+      {pos:[ radius,0,0], rot:[0, Math.PI/2,0]},   // +X right
+      {pos:[-radius,0,0], rot:[0,-Math.PI/2,0]},   // -X left
+      {pos:[0, radius,0], rot:[-Math.PI/2,0,0]},  // +Y up
+      {pos:[0,-radius,0], rot:[ Math.PI/2,0,0]},  // -Y down
+      {pos:[0,0, radius], rot:[0,0,0]},           // +Z front
+      {pos:[0,0,-radius], rot:[0,Math.PI,0]}     // -Z back
+    ];
     const loader=new THREE.ImageLoader();
-    let pending=6;
-    const finish=()=>{
-      pending--;
-      if (pending===0) cube.needsUpdate=true;
-    };
+    let loadedFaces=0;
     urls.forEach((url,i)=>{
+      const def=faceDefs[i];
+      const mat=new THREE.MeshBasicMaterial({
+        color:0xffffff, side:THREE.DoubleSide,
+        depthTest:false, depthWrite:false, fog:false
+      });
+      const face=new THREE.Mesh(new THREE.PlaneGeometry(faceSize,faceSize),mat);
+      face.position.set(def.pos[0],def.pos[1],def.pos[2]);
+      face.rotation.set(def.rot[0],def.rot[1],def.rot[2]);
+      face.frustumCulled=false;
+      face.renderOrder=-10000+i;
+      face.name='GoodBloxSkyFace_'+files[i];
+      skyGroup.add(face);
+
       loader.load(url,img=>{
         const canvas=skyFaceCanvas(img,faceRot[i]);
         cube.images[i]=canvas;
         const tex=new THREE.CanvasTexture(canvas);
-        // skyFaceCanvas already applies the vertical GL-face correction.
         tex.flipY=false;
         tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;
         tex.minFilter=THREE.LinearFilter;
         tex.magFilter=THREE.LinearFilter;
         tex.generateMipmaps=false;
         tex.needsUpdate=true;
-        skyMaterials[i].map=tex;
-        skyMaterials[i].needsUpdate=true;
-        finish();
+        mat.map=tex;
+        mat.needsUpdate=true;
+        loadedFaces++;
+        if (loadedFaces===6) cube.needsUpdate=true;
       },undefined,()=>{
-        // Keep the matching face as the scene clear colour if an asset
-        // fails to load; never leave a partially initialized GL cube.
-        finish();
+        console.warn('[GoodBlox sky] Could not load sky face:',files[i],url);
       });
     });
+    this.skyMesh=skyGroup;
+    this.scene.add(skyGroup);
     this._buildCelestial();
     if (this.lighting) this.setCelestialTime(this.lighting.hrs!=null?this.lighting.hrs:14);
     return cube;
