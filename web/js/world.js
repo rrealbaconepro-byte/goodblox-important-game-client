@@ -509,6 +509,13 @@ class WorldBuilder {
      * collisions, and the rest of the world builder.
      * Re-enable batching only after the merged geometry path is validated. */
     this._batchDirty=false;
+    if (this._staticBatch){
+      for (const batchMesh of this._staticBatch){
+        if (!batchMesh) continue;
+        if (batchMesh.parent===this.scene) this.scene.remove(batchMesh);
+        if (batchMesh.geometry) batchMesh.geometry.dispose();
+      }
+    }
     this._staticBatch=[];
     for (const look of this.partLook.values()){
       if (!look || !look.obj || look.destroyed) continue;
@@ -518,7 +525,10 @@ class WorldBuilder {
       const transparency=look.part&&look.part.props
         ? (Number(look.part.props.Transparency)||0) : 0;
       look.obj.visible=transparency<0.999;
+      look.obj.updateMatrix();
+      look.obj.updateMatrixWorld(true);
     }
+    if (this.scene && this.scene.updateMatrixWorld) this.scene.updateMatrixWorld(true);
   }
 
   /* ---------- lighting / sky ---------- */
