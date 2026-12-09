@@ -6,7 +6,7 @@
      own origin, the Goodblox Render service, and the Goodblox custom domain.
      The multiplayer relay must be served by the Render service at /rooms
      and /play. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'sha256-fJlPazqvSIvb40+YIvldzdRDlhlDuXlRss/Ds+Dm59E=' 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' wss://play.goodblox.xyz.ci https://play.goodblox.xyz.ci https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' https://www.gstatic.com https://www.googletagmanager.com file: 'sha256-dV6LOvITbnrcB9f9LpEWQCMa/UMM0ux7mbVFb7tyL9Y=' 'sha256-ZlMZ+2jBeVH2d0G/PaRzvXRojbyJuTIHcWXC4GfXf1I='; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' wss://play.goodblox.xyz.ci https://play.goodblox.xyz.ci https://goodblox-important-game-client.onrender.com wss://goodblox-important-game-client.onrender.com https://player.goodblox.xyz.ci wss://player.goodblox.xyz.ci https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google-analytics.com; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Play Roblox 0.3.368 (March 2007) in your browser</title>
 <meta name="description" content="Play the March 2007 Roblox client (version 0.3.368) in your browser. A WebGL port of the original engine, with the classic places, avatar colours, chat and tools, with your GoodBlox account.">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -114,8 +114,8 @@ canvas.viewport{display:block;width:100%;height:100%}
 .avatarShelfItem[aria-pressed="true"]{border:2px solid #316ac5;padding:2px;background:#cfe2fa}
 .avatarShelfNone{font-family:inherit;font-size:10px;color:#425d75}
 #menubar{display:none;position:fixed;top:0;left:0;z-index:42;height:24px;color:#333;font:11px Tahoma,'MS Sans Serif','Segoe UI',sans-serif;background:#d4d0c8;border:0;border-bottom:1px solid #9a9a9a;align-items:center;gap:0;cursor:default}
-#menubar span,#menubar a{display:flex;align-items:center;justify-content:flex-start;width:100px;height:100%;box-sizing:border-box;padding:0 10px;border-radius:0;white-space:nowrap;color:#333;text-decoration:none}
-#menubar span:hover,#menubar a:hover{background:#c8c8c8}
+#menubar span{display:flex;align-items:center;justify-content:flex-start;width:100px;height:100%;box-sizing:border-box;padding:0 10px;border-radius:0;white-space:nowrap}
+#menubar span:hover{background:#c8c8c8}
 #playerList{display:none;position:fixed;top:10px;right:10px;width:178px;z-index:43;background:rgba(120,120,120,0.6);padding:4px 6px 6px}
 #playerList b{display:block;font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45);margin-bottom:2px}
 #playerList .plrow{font-size:14px;font-weight:400;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.45)}
@@ -227,16 +227,6 @@ input{cursor:text}
   display: flex !important;
 }
 
-
-/* 30-second connection-loss / exit countdown overlay. */
-#gbExitCountdown[hidden]{display:none !important}
-#gbExitCountdown{position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:rgba(10,18,28,.76);font-family:Tahoma,Arial,sans-serif;color:#fff;text-align:center}
-#gbExitCountdown .gbExitCard{width:min(520px,100%);padding:26px 24px;background:linear-gradient(145deg,#263f58,#14283c);border:1px solid rgba(255,255,255,.35);box-shadow:0 14px 42px rgba(0,0,0,.45)}
-#gbExitCountdown h2{margin:0 0 12px;font-size:25px;color:#fff}
-#gbExitCountdown p{margin:8px 0;color:#e3edf6;line-height:1.5}
-#gbExitCountdown .gbExitSeconds{font-size:42px;font-weight:bold;color:#ffdf72;font-variant-numeric:tabular-nums;margin:12px 0}
-#gbExitCountdown .gbExitSmall{font-size:12px;color:#bdcddd}
-
 </style>
 </head>
 <script>(function(){try{var q=new URLSearchParams(location.search);if(q.has("game")||q.get("action")==="quickplay")document.documentElement.classList.add("gb-quickplay");}catch(e){}})();</script>
@@ -256,7 +246,7 @@ input{cursor:text}
 </div>
 <canvas id="tagLayer" aria-hidden="true"></canvas>
 <div id="menubar">
-  <span id="menuToolbox">Toolbox</span><span id="menuEdit">Edit Mode</span><span id="menuHelp">Help...</span><span id="menuFullscreen">Fullscreen</span><a id="menuExit" href="https://goodblox.xyz.ci/Games.html">Exit</a>
+  <span id="menuToolbox">Toolbox</span><span id="menuEdit">Edit Mode</span><span id="menuHelp">Help...</span><span id="menuFullscreen">Fullscreen</span><span id="menuExit">Exit</span>
 </div>
 <div id="playerList"><b>Player List</b><div class="plrow">Player1</div></div>
 <div id="healthHud" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="100">
@@ -372,7 +362,7 @@ input{cursor:text}
 <script src="js/fonts.js"></script>
 <script src="js/skyAssets.js"></script>
 <script src="js/headmesh.js"></script>
-<script src="js/world.js"></script>
+<script src="js/world.js?v=20261209-render-diagnostic"></script>
 <script src="js/character.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/dynamics.js"></script>
@@ -392,7 +382,7 @@ input{cursor:text}
 <script src="js/multiplayer.js"></script>
 <script src="js/netgame.js"></script>
 <script src="places/index.js"></script>
-<script src="js/main.js"></script>
+<script src="js/main.js?v=20261209-render-diagnostic"></script>
 <script src="js/version.js"></script>
 <!-- Mobile controls run after main.js has created window.RBLXkeys. -->
 <script src="js/mobile-controls.js"></script>
@@ -401,141 +391,5 @@ input{cursor:text}
 <script type="module" src="js/account-auth.js"></script>
 <script type="module" src="js/firebase-games.js"></script>
 
-
-<script>(function () {
-  'use strict';
-
-  var REDIRECT_URL = 'https://goodblox.xyz.ci/Games.html';
-  var EXIT_DELAY_MS = 30000;
-  var HEALTH_INTERVAL_MS = 5000;
-  var HEALTH_TIMEOUT_MS = 4000;
-  var isGameSession = false;
-  var outageFailures = 0;
-  var countdownTimer = null;
-  var countdownTick = null;
-  var secondsLeft = 30;
-  var redirecting = false;
-  var overlay, title, detail, seconds;
-
-  function createOverlay() {
-    if (overlay) return;
-    overlay = document.createElement('div');
-    overlay.id = 'gbExitCountdown';
-    overlay.hidden = true;
-    overlay.setAttribute('role', 'alertdialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-live', 'assertive');
-    overlay.innerHTML = '<div class="gbExitCard"><h2 id="gbExitTitle">Leaving GoodBlox</h2><p id="gbExitDetail">Returning to the Games page shortly.</p><div class="gbExitSeconds" id="gbExitSeconds">30</div><p class="gbExitSmall">You will be redirected to GoodBlox Games when the countdown ends.</p></div>';
-    document.body.appendChild(overlay);
-    title = overlay.querySelector('#gbExitTitle');
-    detail = overlay.querySelector('#gbExitDetail');
-    seconds = overlay.querySelector('#gbExitSeconds');
-  }
-
-  function redirectNow() {
-    if (redirecting) return;
-    redirecting = true;
-    window.location.assign(REDIRECT_URL);
-  }
-
-  function stopCountdown() {
-    if (countdownTimer !== null) window.clearTimeout(countdownTimer);
-    if (countdownTick !== null) window.clearInterval(countdownTick);
-    countdownTimer = null;
-    countdownTick = null;
-    if (overlay) overlay.hidden = true;
-    secondsLeft = 30;
-  }
-
-  function beginCountdown(reason, isManual) {
-    if (redirecting) return;
-    if (countdownTimer !== null) return;
-
-    createOverlay();
-    secondsLeft = 30;
-    title.textContent = 'Connection lost';
-    detail.textContent = reason + ' GoodBlox will return you to the Games page in 30 seconds.';
-    seconds.textContent = String(secondsLeft);
-    overlay.hidden = false;
-
-    countdownTick = window.setInterval(function () {
-      secondsLeft = Math.max(0, secondsLeft - 1);
-      if (seconds) seconds.textContent = String(secondsLeft);
-    }, 1000);
-    countdownTimer = window.setTimeout(redirectNow, EXIT_DELAY_MS);
-  }
-
-  // Exit is immediate. The 30-second delay is reserved for connection/server outages.
-  document.addEventListener('click', function (event) {
-    var exit = event.target && event.target.closest ? event.target.closest('#menuExit') : null;
-    if (!exit) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-    redirectNow();
-  }, true);
-
-  function startHealthMonitor() {
-    async function checkHealth() {
-      if (redirecting) return;
-      if (!navigator.onLine) {
-        beginCountdown('Your internet connection is offline.', false);
-        return;
-      }
-
-      var controller = new AbortController();
-      var timeout = window.setTimeout(function () { controller.abort(); }, HEALTH_TIMEOUT_MS);
-      try {
-        var response = await fetch('/health?gb_check=' + Date.now(), {
-          method: 'GET',
-          cache: 'no-store',
-          credentials: 'same-origin',
-          signal: controller.signal,
-          headers: { 'Accept': 'application/json' }
-        });
-        if (!response.ok) throw new Error('Health check returned HTTP ' + response.status);
-        var data = await response.json();
-        if (data && data.ok === false) throw new Error('Game server reported unavailable.');
-        outageFailures = 0;
-        if (countdownTimer !== null) stopCountdown();
-      } catch (_) {
-        outageFailures += 1;
-        if (outageFailures >= 2) {
-          beginCountdown('The GoodBlox game server is unavailable.', false);
-        }
-      } finally {
-        window.clearTimeout(timeout);
-      }
-    }
-
-    checkHealth();
-    window.setInterval(checkHealth, HEALTH_INTERVAL_MS);
-  }
-
-  window.addEventListener('offline', function () {
-    if (isGameSession) beginCountdown('Your internet connection is offline.', false);
-  });
-
-  window.addEventListener('online', function () {
-    if (isGameSession && countdownTimer !== null) {
-      // A successful /health check is required to cancel the countdown.
-      outageFailures = 0;
-    }
-  });
-
-  function initialise() {
-    var params = new URLSearchParams(window.location.search);
-    isGameSession = params.has('game') || params.get('action') === 'quickplay';
-    if (!isGameSession) return;
-    if (!navigator.onLine) beginCountdown('Your internet connection is offline.', false);
-    startHealthMonitor();
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initialise, { once: true });
-  } else {
-    initialise();
-  }
-})();</script>
 </body>
 </html>
