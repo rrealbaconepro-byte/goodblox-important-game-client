@@ -501,48 +501,146 @@ class WorldBuilder {
     }
   }
   _rebuildStaticBatch(){
-    /*
-     * Safe rendering path: keep every live part as its own THREE.Mesh.
-     * The merged static-batch path can remove source meshes from the scene;
-     * if a batch is not drawn by the active renderer, the entire Workspace
-     * appears empty even though parts were successfully built.
-     */
     this._batchDirty=false;
-
     if (this._staticBatch){
-      for (const mesh of this._staticBatch){
-        if (mesh && mesh.parent) mesh.parent.remove(mesh);
-        if (mesh && mesh.geometry) mesh.geometry.dispose();
-        if (mesh && mesh.material){
-          const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
-          for (const material of materials){
-            /* Shared cached materials must not be disposed here. */
+      for (const m of this._staticBatch){ this.scene.remove(m); m.geometry.dispose(); }
+    }
+    this._staticBatch=null;
+    const out=[];
+    /* One vertex-coloured mesh for every untextured face.  Surface-art
+     * faces (Studs/Inlet) share the base atlas tile; their per-size repeat
+     * is baked into the vertex UVs and their brick colour becomes the
+     * material colour, so sizes/colours merge into one mesh per tile
+     * instead of one material array per distinct part size. */
+    const plain={pos:[],nor:[],col:[],idx:[],vo:0};
+    const texBuckets=new Map();    // baseTexture|colour -> {pos,nor,uv,idx,vo,mat}
+    this._batchTexMats=this._batchTexMats||new Map();
+    for (const look of this.partLook.values()){
+      const wasBatched=!!look.__batched;
+      if (!this._batchable(look)){
+        look.__batched=false;
+        if (wasBatched&&look.obj){
+          if (look.destroyed){
+            look.obj.visible=false;             /* never resurrect a dead part */
+          } else {
+            look.obj.matrixAutoUpdate=true;     /* live again  transform updates */
+            /* batched members are removed from the scene, not just hidden;
+             * put them back when they become live again */
+            if (look.obj.parent!==this.scene) this.scene.add(look.obj);
+            if (!(look.part&&look.part.props.Transparency>0.999)) look.obj.visible=true;
+          }
+        }
+        continue;
+      }
+      /* parts carry pure rotations (orthonormal rows): transform inline
+       * p' = R·p + P, n' = R·n  no per-vertex Matrix/Vector3 calls */
+      const R=look.cf.rot, P=look.cf.pos;
+      const g=this._geoBlock(look.size);
+      const pv=g.attributes.position.array, nv=g.attributes.normal.array, ix=g.index.array;
+      const uv=g.attributes.uv&&g.attributes.uv.array;
+      const mat=look.obj.material;
+      const nvtx=pv.length/3;
+      const tfPos=new Array(nvtx*3), tfNor=new Array(nvtx*3);
+      for (let i=0;i<pv.length;i+=3){
+        const x=pv[i], y=pv[i+1], z=pv[i+2];
+        tfPos[i]=R[0]*x+R[1]*y+R[2]*z+P.x;
+        tfPos[i+1]=R[3]*x+R[4]*y+R[5]*z+P.y;
+        tfPos[i+2]=R[6]*x+R[7]*y+R[8]*z+P.z;
+        const nx=nv[i], ny=nv[i+1], nz=nv[i+2];
+        tfNor[i]=R[0]*nx+R[1]*ny+R[2]*nz;
+        tfNor[i+1]=R[3]*nx+R[4]*ny+R[5]*nz;
+        tfNor[i+2]=R[6]*nx+R[7]*ny+R[8]*nz;
+      }
+      const addPlainGroup=(grp,m)=>{
+        const col=m&&m.color? [m.color.r,m.color.g,m.color.b]
+          : [look.entry.rgb[0]/255,look.entry.rgb[1]/255,look.entry.rgb[2]/255];
+        const map=new Map();
+        const base=plain.vo;
+        for (let k=grp.start;k<grp.start+grp.count;k++){
+          const oi=ix[k];
+          let ni=map.get(oi);
+          if (ni==null){
+            ni=plain.vo++;
+            map.set(oi,ni);
+            plain.pos.push(tfPos[oi*3],tfPos[oi*3+1],tfPos[oi*3+2]);
+            plain.nor.push(tfNor[oi*3],tfNor[oi*3+1],tfNor[oi*3+2]);
+            plain.col.push(col[0],col[1],col[2]);
+          }
+          plain.idx.push(ni);
+        }
+        return base;
+      };
+      if (!Array.isArray(mat)){
+        addPlainGroup({start:0,count:ix.length},mat);
+      } else {
+        for (const grp of g.groups){
+          const m=mat[grp.materialIndex]||mat[0];
+          if (!m){ continue; }
+          const baseTex=surfaceBaseTexture(m.map);
+          if (!baseTex){ addPlainGroup(grp,m); continue; }
+          const key=baseTex.uuid+'|'+(m.color?m.color.getHex():0xffffff);
+          let B=texBuckets.get(key);
+          if (!B){
+            let bm=this._batchTexMats.get(key);
+            if (!bm){
+              bm=new THREE.MeshLambertMaterial({
+                map:baseTex, color:m.color?m.color.clone():new THREE.Color(1,1,1),
+                side:THREE.DoubleSide
+              });
+              this._batchTexMats.set(key,bm);
+            }
+            B={pos:[],nor:[],uv:[],idx:[],vo:0,mat:bm};
+            texBuckets.set(key,B);
+          }
+          const rep=m.map.repeat||{x:1,y:1}, off=m.map.offset||{x:0,y:0};
+          const map=new Map();
+          for (let k=grp.start;k<grp.start+grp.count;k++){
+            const oi=ix[k];
+            let ni=map.get(oi);
+            if (ni==null){
+              ni=B.vo++;
+              map.set(oi,ni);
+              B.pos.push(tfPos[oi*3],tfPos[oi*3+1],tfPos[oi*3+2]);
+              B.nor.push(tfNor[oi*3],tfNor[oi*3+1],tfNor[oi*3+2]);
+              const u=uv? uv[oi*2]:0, v=uv? uv[oi*2+1]:0;
+              B.uv.push(u*rep.x+off.x, v*rep.y+off.y);
+            }
+            B.idx.push(ni);
           }
         }
       }
+      look.__batched=true;
+      look.obj.visible=false;
+      look.obj.matrixAutoUpdate=false;          /* frozen into the batch */
+      /* Remove frozen members from the scene graph: updateMatrixWorld
+       * would otherwise walk thousands of hidden part meshes every frame. */
+      if (look.obj.parent===this.scene) this.scene.remove(look.obj);
     }
-    this._staticBatch=[];
-
-    for (const look of this.partLook.values()){
-      if (!look || !look.obj) continue;
-      look.__batched=false;
-      if (look.destroyed) continue;
-
-      const obj=look.obj;
-      obj.matrixAutoUpdate=true;
-      if (obj.parent!==this.scene){
-        if (obj.parent) obj.parent.remove(obj);
-        this.scene.add(obj);
-      }
-      obj.updateMatrix();
-      obj.frustumCulled=false;
-      const transparency=Number(look.part && look.part.props
-        ? look.part.props.Transparency||0 : 0);
-      obj.visible=transparency<0.999;
+    if (plain.vo){
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(plain.pos),3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(plain.nor),3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(plain.col),3));
+      geo.setIndex(new THREE.BufferAttribute(new Uint32Array(plain.idx),1));
+      geo.computeBoundingSphere();
+      const mesh=new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide}));
+      mesh.frustumCulled=true;
+      this.scene.add(mesh);
+      out.push(mesh);
     }
-    if (this.scene && this.scene.updateMatrixWorld){
-      this.scene.updateMatrixWorld(true);
+    for (const B of texBuckets.values()){
+      if (!B.vo) continue;
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(B.pos),3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(B.nor),3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(B.uv),2));
+      geo.setIndex(new THREE.BufferAttribute(new Uint32Array(B.idx),1));
+      geo.computeBoundingSphere();
+      const mesh=new THREE.Mesh(geo, B.mat);
+      this.scene.add(mesh);
+      out.push(mesh);
     }
+    this._staticBatch=out;
   }
 
   /* ---------- lighting / sky ---------- */
@@ -855,14 +953,16 @@ class WorldBuilder {
       }, undefined, faceDone);
     });
     cube.needsUpdate=true;
-    /* Render the cube texture as the scene background, not as an envMap
-     * on a giant box.  An envMap material on BoxGeometry performs
-     * reflection mapping; it does not sample the six faces as a skybox,
-     * which can stretch the clouds across the view on the standard renderer.
-     * Keep skyCube for reflective materials and let Three.js draw the
-     * CubeTexture background around the camera. */
-    this.scene.background=cube;
-    this.skyMesh=null;
+    const mat=new THREE.MeshBasicMaterial({ envMap: cube, side: THREE.BackSide, depthWrite:false });
+    this.skyMesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1), mat);
+    this.skyMesh.scale.setScalar(4000);
+    /* The seamless face mapping above is yawed +90 degrees relative to
+     * the client's sky heading; yaw the cube back so the clouds/horizon
+     * sit where they did before the seam fix. */
+    this.skyMesh.rotation.y=-Math.PI/2;
+    this.skyMesh.frustumCulled=false;
+    this.skyMesh.renderOrder=-10;
+    this.scene.add(this.skyMesh);
     this._buildCelestial();
     if (this.lighting) this.setCelestialTime(this.lighting.hrs!=null?this.lighting.hrs:14);
     return cube;
